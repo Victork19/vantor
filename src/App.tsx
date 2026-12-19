@@ -49,6 +49,10 @@ function App() {
       gsap.utils.toArray<HTMLElement>('.reveal').forEach((element) => {
         gsap.from(element, { y: 28, opacity: 0, duration: .8, ease: 'power3.out', scrollTrigger: { trigger: element, start: 'top 84%' } })
       })
+      gsap.from('.work-row', { x: -80, opacity: 0, duration: .8, stagger: .12, ease: 'power3.out', scrollTrigger: { trigger: '.work-list', start: 'top 76%' } })
+      gsap.from('.approach-step', { x: 50, opacity: 0, duration: .7, stagger: .14, ease: 'power3.out', scrollTrigger: { trigger: '.approach-steps', start: 'top 78%' } })
+      gsap.to('.hero-mark .mark', { rotation: 360, duration: 18, repeat: -1, ease: 'none' })
+      gsap.to('.hero-mark', { y: -24, ease: 'none', scrollTrigger: { trigger: '.hero-new', start: 'top top', end: 'bottom top', scrub: 1 } })
       gsap.to('.work-index', { yPercent: -18, ease: 'none', scrollTrigger: { trigger: '.work-section', start: 'top bottom', end: 'bottom top', scrub: true } })
     })
     return () => context.revert()
