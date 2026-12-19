@@ -39,6 +39,47 @@ function ImmersiveStory() {
   return <section className="storyboard" id="story"><div className="story-copy"><div className="section-kicker light"><span>THE SHIFT</span><span>From friction to flow</span></div><h2>Make the complexity<br /><i>make sense.</i></h2><p>Most businesses don’t have one problem. They have a hundred small handoffs that never learned how to work together.</p><div className="story-progress"><span>01</span><span className="story-progress-line" /><span>03</span></div><div className="story-caption">Scroll to see the operation come into focus.</div></div><div className="story-viewport"><div className="story-pinned"><div className="story-meta"><span>VNT / OPERATIONAL LENS</span><span>SCROLL NARRATIVE / 001</span></div><div className="story-grid" /><div className="story-state story-chaos"><div className="story-state-title">FRAGMENTED ACTIVITY</div>{fragments.map((item, i) => <div className={`chaos-chip c${i}`} key={item}><span>0{i + 1}</span>{item}<b>+</b></div>)}<div className="story-question">Where does it go next?</div></div><div className="story-state story-connect"><div className="story-state-title">THE SYSTEM FINDS THE PATH</div><svg viewBox="0 0 500 360" aria-hidden="true"><path className="story-path path-a" d="M30 70 H150 L250 180 H470"/><path className="story-path path-b" d="M30 290 H150 L250 180 H470"/><path className="story-path path-c" d="M80 180 H250 H470"/><circle cx="250" cy="180" r="28"/><circle className="story-signal" cx="30" cy="180" r="4"/></svg><div className="story-system-core">VNT<br /><span>ENGINE</span></div></div><div className="story-state story-clear"><div className="story-state-title">ONE COHERENT OPERATION</div><div className="clear-route"><span>ENQUIRY</span><i>→</i><span>RESPONSE</span><i>→</i><span>PAYMENT</span><i>→</i><span>FULFILMENT</span></div><div className="clear-note">Every handoff has a next step.<br />Every improvement has a baseline.</div></div><div className="story-counter"><b>01</b><span>FRAGMENTED</span><b>02</b><span>CONNECTED</span><b>03</b><span>COHERENT</span></div></div></div></section>
 }
 
+const engineeringProjects = [
+  ['01', 'Dropimus', 'Featured engineering project'],
+  ['02', 'Vesper', 'Featured engineering project'],
+  ['03', 'DeptPay', 'Featured engineering project'],
+  ['04', 'iTradeX', 'Engineering case study'],
+]
+
+const clientProjects = [
+  ['The Interior Genie', 'Interior design', 'https://opnr-preview.pages.dev/interior-genie'],
+  ['Tarom', 'Luxury apartments', 'https://opnr-preview.pages.dev/tarom-luxury'],
+  ['Bryan Autos', 'Automotive', 'https://opnr-preview.pages.dev/bryan-autos'],
+  ['Leadway Property', 'Property development & interiors', 'https://opnr-preview.pages.dev/leadway-property'],
+  ['Royal Autos', 'Automotive', 'https://opnr-preview.pages.dev/royal-autos'],
+  ['Armany Autos', 'Automotive', 'https://opnr-preview.pages.dev/armany-autos'],
+  ['Buy & Drive', 'Automotive', 'https://opnr-preview.pages.dev/buyanddrive'],
+  ['CarsByKay', 'Automotive', 'https://opnr-preview.pages.dev/carsbykay'],
+  ['Jeff Autos', 'Automotive', 'https://opnr-preview.pages.dev/jeffautos'],
+  ['Kingford Homes', 'Real estate', 'https://opnr-preview.pages.dev/kingfordhomes'],
+  ["Jaja's Empire", 'Film & media', 'https://opnr-preview.pages.dev/jajasempire'],
+  ['Sorec Properties', 'Real estate', 'https://opnr-preview.pages.dev/sorec-properties'],
+  ['Weiss Properties', 'Real estate', 'https://opnr-preview.pages.dev/weissprops'],
+  ['W Motors', 'Automotive', 'https://opnr-preview.pages.dev/wmotors'],
+  ['Viva Bella', 'Interior design', 'https://opnr-preview.pages.dev/vivabella'],
+  ['Motion Metal', 'Automotive', 'https://opnr-preview.pages.dev/motionmetal'],
+]
+
+function WorkShowcase() {
+  return <>
+    <section className="engineering-work" id="work">
+      <div className="section-kicker light"><span>07</span><span>Selected systems</span></div>
+      <div className="engineering-head"><h2>Technical depth,<br /><i>made tangible.</i></h2><p>Flagship systems and product work built around the way businesses actually move.</p></div>
+      <div className="engineering-list">{engineeringProjects.map(([num, name, label], index) => <div className={`engineering-row ${index === 0 ? 'featured' : ''}`} key={name}><span>{num}</span><h3>{name}</h3><p>{label}</p><Arrow /></div>)}</div>
+    </section>
+    <section className="client-work" id="client-websites">
+      <div className="section-kicker"><span>08</span><span>Client websites</span></div>
+      <div className="client-head"><h2>Digital experiences<br /><i>built for businesses.</i></h2><p>Previous website deliveries across interiors, property, automotive and media.</p></div>
+      <div className="client-list">{clientProjects.map(([name, category, href]) => <div className="client-row" key={name}><a className="client-name" href={href} target="_blank" rel="noreferrer">{name}</a><span className="client-category">{category}</span><a className="client-view" href={href} target="_blank" rel="noreferrer">View website <Arrow dark /></a></div>)}</div>
+    </section>
+  </>
+}
+
 function App() {
   const path = window.location.pathname
   if (path === '/privacy' || path === '/terms') return <LegalPage type={path.slice(1) as 'privacy' | 'terms'} />
@@ -100,8 +141,8 @@ function App() {
     ['Which types of businesses does VANTOR work with?', 'We are initially focused on owner-led and founder-led businesses with meaningful operational complexity, particularly retail, commerce and conversation-heavy businesses.'],
   ]
   return <div className="site-shell">
-    <header className="nav"><a className="brand" href="#top"><Mark /><span>VANTOR</span></a><nav className={menu ? 'nav-links open' : 'nav-links'}><a href="#what">What we do</a><a href="#method">Our approach</a><a href="#fit">Who we work with</a><a href="#faq">FAQ</a></nav><a className="nav-cta" href="#contact">Start a conversation <Arrow /></a><button className="menu-toggle" onClick={() => setMenu(!menu)} aria-label="Toggle navigation">{menu ? 'Close' : 'Menu'}</button></header>
-    <main id="top"><ImmersiveStory />
+    <header className="nav"><a className="brand" href="#top"><Mark /><span>VANTOR</span></a><nav className={menu ? 'nav-links open' : 'nav-links'}><a href="#what">What we do</a><a href="#method">Our approach</a><a href="#work">Selected work</a><a href="#faq">FAQ</a></nav><a className="nav-cta" href="#contact">Start a conversation <Arrow /></a><button className="menu-toggle" onClick={() => setMenu(!menu)} aria-label="Toggle navigation">{menu ? 'Close' : 'Menu'}</button></header>
+    <main id="top"><ImmersiveStory /><WorkShowcase />
       <section className="hero"><div className="hero-copy"><div className="eyebrow"><span className="eyebrow-dot" /> Intelligent business systems <span className="eyebrow-rule" /></div><h1>Your business should <em>run</em> beautifully.</h1><p className="hero-intro">VANTOR designs, builds and operates intelligent systems that connect the moving parts of your business — making everyday operations easier to manage and growth easier to support.</p><div className="hero-actions"><a className="button" href="#contact">Transform your operations <Arrow /></a><a className="text-link" href="#what">Discover VANTOR <Arrow dark /></a></div><div className="hero-meta"><span>VNT—001</span><span>BUILD · OPERATE · EVOLVE</span><span>SCROLL TO EXPLORE ↓</span></div></div><div className="hero-visual"><OperatingFlow /><GlassConsole /></div></section>
 
       <section className="dark problem" id="what"><div className="section-kicker light"><span>01</span><span>The friction</span></div><div className="problem-grid"><h2>Growth creates complexity.<br /><span>Your systems should take it away.</span></h2><div className="problem-copy"><p>As a business grows, more tools, conversations, transactions and responsibilities enter the picture.</p><p>But connecting those moving parts often falls on the people running the business. Messages get missed. Work is repeated. Information becomes fragmented.</p><p className="highlight">VANTOR exists to change that.</p></div></div><div className="fragment-map"><div className="fragment-label">FRAGMENTED ACTIVITY / 006</div>{['MESSAGES','PRODUCT DATA','ORDERS','PAYMENTS','PEOPLE','FULFILMENT'].map((x, i) => <div className={`fragment f${i}`} key={x}><span>{x}</span><b>+</b></div>)}<div className="fragment-center">?</div></div></section>
