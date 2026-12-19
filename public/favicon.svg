@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="12" fill="#171917"/>
-  <g fill="#d9ff58" transform="translate(15 15) skewX(-18)">
-    <rect width="10" height="34" rx="1"/>
-    <rect x="14" y="7" width="10" height="27" rx="1"/>
-    <rect x="28" y="14" width="10" height="20" rx="1"/>
+  <rect width="64" height="64" rx="8" fill="#f7f4ed"/>
+  <g fill="#171917">
+    <polygon points="14,16 25,16 14,50 3,50"/>
+    <polygon points="32.8,20 43.8,20 39.2,45 28.2,45"/>
+    <polygon points="46.4,25 57.4,25 53.6,42 42.6,42"/>
   </g>
 </svg>
