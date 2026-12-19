@@ -28,7 +28,8 @@ const flagshipProjects = [
   ['Dropimus', 'Engineering product', '01', 'https://dropimus.com/'],
   ['Vesper', 'Engineering product', '02', 'https://vesper-scar.pages.dev/'],
   ['DeptPay', 'Engineering product', '03', 'https://deptpay.futo.edu.ng/'],
-  ['iTradeX', 'Engineering case study', '04', ''],
+  ['MoviePal', 'E-commerce platform · Live', '04', 'https://moviepal-app.pages.dev/'],
+  ['iTradeX', 'Engineering case study', '05', ''],
 ]
 
 const Arrow = () => <span className="arrow" aria-hidden="true">↗</span>
