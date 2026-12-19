@@ -1,0 +1,38 @@
+.typed-line {
+  display: block;
+  width: 0;
+  max-width: none;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.typed-line-primary {
+  animation: vantorTypePrimary 2.4s steps(24, end) .8s forwards;
+}
+
+.typed-line-secondary {
+  animation: vantorTypeSecondary 2.8s steps(23, end) 3.2s forwards;
+}
+
+@keyframes vantorTypePrimary {
+  from { width: 0; }
+  to { width: 24ch; }
+}
+
+@keyframes vantorTypeSecondary {
+  from { width: 0; }
+  to { width: 23ch; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typed-line-primary,
+  .typed-line-secondary {
+    width: auto;
+    animation: none !important;
+  }
+
+  .typed-cursor {
+    opacity: 1;
+    animation: none !important;
+  }
+}

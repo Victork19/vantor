@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import './styles.css'
+import './typing-fix.css'
 
 gsap.registerPlugin(ScrollTrigger)
 
