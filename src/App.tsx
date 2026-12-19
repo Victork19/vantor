@@ -46,6 +46,31 @@ function App() {
   const [openProject, setOpenProject] = useState(0)
 
   useEffect(() => {
+    let cancelled = false
+    const primary = document.querySelector<HTMLElement>('.typed-line-primary')
+    const secondary = document.querySelector<HTMLElement>('.typed-line-secondary')
+    if (!primary || !secondary) return
+
+    const type = async (element: HTMLElement, text: string, delay: number) => {
+      element.textContent = ''
+      element.style.width = 'auto'
+      await new Promise((resolve) => window.setTimeout(resolve, delay))
+      for (let index = 1; index <= text.length; index += 1) {
+        if (cancelled) return
+        element.textContent = text.slice(0, index)
+        await new Promise((resolve) => window.setTimeout(resolve, 52))
+      }
+    }
+
+    void (async () => {
+      await type(primary, 'OPERATIONS / IN MOTION', 700)
+      await type(secondary, 'FROM FRICTION / TO FLOW', 260)
+    })()
+
+    return () => { cancelled = true }
+  }, [])
+
+  useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const context = gsap.context(() => {
       gsap.from('.hero-reveal', { y: 34, opacity: 0, duration: 1, stagger: .12, ease: 'power3.out', delay: .1 })
