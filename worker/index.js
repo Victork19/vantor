@@ -21,11 +21,13 @@ async function sessionFor(request, env) {
 async function adminOnly(request, env) { return (await sessionFor(request, env)) ? null : json({ error: 'Unauthorized' }, 401) }
 async function verifyPassword(password, env) {
   try {
-    const parts = (env.ADMIN_PASSWORD_HASH || '').split('$')
+    const parts = String(env.ADMIN_PASSWORD_HASH || '').trim().split('$')
     if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
     const [, iterations, salt, expected] = parts
+    const count = Number(iterations)
+    if (!Number.isInteger(count) || count < 10000 || !salt || !expected) return false
     const key = await crypto.subtle.importKey('raw', bytes(password), 'PBKDF2', false, ['deriveBits'])
-    const actual = b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64(salt), iterations: Number(iterations), hash: 'SHA-256' }, key, 256))
+    const actual = b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64(salt), iterations: count, hash: 'SHA-256' }, key, 256))
     return equal(actual, expected)
   } catch { return false }
 }
@@ -86,7 +88,15 @@ export default {
     const url = new URL(request.url); const origin = env.FRONTEND_ORIGIN || '*'; const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' }
     if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) return new Response(null, { status: 204, headers: cors })
     if (url.pathname === '/api/health' && request.method === 'GET') { const response = { worker: 'ok', database: 'missing', bachs: env.BACHS_API_KEY ? 'configured' : 'missing' }; if (env.DB) { try { const result = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('invoices','payments','payment_events')").first(); response.database = Number(result?.count || 0) === 3 ? 'connected' : 'incomplete' } catch { response.database = 'error' } } return json(response, response.database === 'connected' && response.bachs === 'configured' ? 200 : 503, cors) }
-    if (url.pathname === '/api/auth/login' && request.method === 'POST') { const body = await request.json().catch(() => ({})); if (!env.ADMIN_EMAIL || !env.SESSION_SECRET || body.email !== env.ADMIN_EMAIL || !await verifyPassword(body.password || '', env)) return json({ error: 'Invalid credentials' }, 401, cors); const payload = b64(bytes(JSON.stringify({ email: env.ADMIN_EMAIL, exp: Date.now() + 8 * 60 * 60 * 1000 }))); const signature = await hmac(payload, env.SESSION_SECRET); return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=${payload}.${signature}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=28800` }) }
+    if (url.pathname === '/api/auth/login' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}))
+      const configuredEmail = String(env.ADMIN_EMAIL || '').trim().toLowerCase()
+      const submittedEmail = String(body.email || '').trim().toLowerCase()
+      if (!configuredEmail || !env.SESSION_SECRET || submittedEmail !== configuredEmail || !await verifyPassword(String(body.password ?? ''), env)) return json({ error: 'Invalid credentials' }, 401, cors)
+      const payload = b64(bytes(JSON.stringify({ email: configuredEmail, exp: Date.now() + 8 * 60 * 60 * 1000 })))
+      const signature = await hmac(payload, env.SESSION_SECRET)
+      return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=${payload}.${signature}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=28800` })
+    }
     if (url.pathname === '/api/auth/logout' && request.method === 'POST') return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0` })
     if (url.pathname === '/api/auth/me' && request.method === 'GET') return json({ authenticated: Boolean(await sessionFor(request, env)) }, 200, cors)
     if (url.pathname.startsWith('/api/public/invoices/') && request.method === 'GET') { const invoice = await getPublicInvoice(env, decodeURIComponent(url.pathname.split('/').pop() || '')); return invoice ? json(invoice, 200, cors) : json({ error: 'Invoice not found' }, 404, cors) }
