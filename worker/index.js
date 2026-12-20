@@ -19,6 +19,12 @@ async function sessionFor(request, env) {
   try { const data = JSON.parse(new TextDecoder().decode(unb64(payload))); return data.exp > Date.now() ? data : null } catch { return null }
 }
 async function adminOnly(request, env) { return (await sessionFor(request, env)) ? null : json({ error: 'Unauthorized' }, 401) }
+function passwordHashLooksValid(env) {
+  const parts = String(env.ADMIN_PASSWORD_HASH || '').trim().split('$')
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
+  const iterations = Number(parts[1])
+  return Number.isInteger(iterations) && iterations >= 10000 && Boolean(parts[2]) && Boolean(parts[3])
+}
 async function verifyPassword(password, env) {
   try {
     const parts = String(env.ADMIN_PASSWORD_HASH || '').trim().split('$')
@@ -92,7 +98,8 @@ export default {
       const body = await request.json().catch(() => ({}))
       const configuredEmail = String(env.ADMIN_EMAIL || '').trim().toLowerCase()
       const submittedEmail = String(body.email || '').trim().toLowerCase()
-      if (!configuredEmail || !env.SESSION_SECRET || submittedEmail !== configuredEmail || !await verifyPassword(String(body.password ?? ''), env)) return json({ error: 'Invalid credentials' }, 401, cors)
+      if (!configuredEmail || !env.SESSION_SECRET || !passwordHashLooksValid(env)) return json({ error: 'Administrator authentication is not configured correctly' }, 503, cors)
+      if (submittedEmail !== configuredEmail || !await verifyPassword(String(body.password ?? ''), env)) return json({ error: 'Invalid credentials' }, 401, cors)
       const payload = b64(bytes(JSON.stringify({ email: configuredEmail, exp: Date.now() + 8 * 60 * 60 * 1000 })))
       const signature = await hmac(payload, env.SESSION_SECRET)
       return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=${payload}.${signature}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=28800` })
