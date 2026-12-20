@@ -84,7 +84,14 @@ async function bachsWebhook(request, env) {
 }
 async function listInvoices(env) {
   const rows = await env.DB.prepare("SELECT i.*, c.name AS client_name, c.email AS client_email, COALESCE((SELECT SUM(amount_minor) FROM payments p WHERE p.invoice_id = i.id AND p.status = 'Successful'), 0) AS paid_minor FROM invoices i JOIN clients c ON c.id = i.client_id ORDER BY i.created_at DESC").all()
-  return Promise.all(rows.results.map(async (row) => ({ ...row, items: (await env.DB.prepare('SELECT name, description, quantity, unit_price_minor, line_total_minor FROM invoice_items WHERE invoice_id = ? ORDER BY position').bind(row.id).all()).results })))
+  return Promise.all(rows.results.map(async (row) => {
+    if (!row.public_token && row.status !== 'Draft' && row.status !== 'Cancelled') {
+      const rawToken = id(); const tokenHash = await sha256(rawToken)
+      await env.DB.prepare('UPDATE invoices SET public_token = ?, public_token_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(rawToken, tokenHash, row.id).run()
+      row = { ...row, public_token: rawToken }
+    }
+    return { ...row, items: (await env.DB.prepare('SELECT name, description, quantity, unit_price_minor, line_total_minor FROM invoice_items WHERE invoice_id = ? ORDER BY position').bind(row.id).all()).results }
+  }))
 }
 async function createInvoice(request, env) {
   const body = await request.json().catch(() => null); if (!body?.client || !Array.isArray(body.items) || !body.items.length) return json({ error: 'Client and line items are required' }, 400)
@@ -93,10 +100,19 @@ async function createInvoice(request, env) {
   const subtotal = items.reduce((sum, item) => sum + item.line, 0); const discount = minorUnits(body.discount || 0); const tax = minorUnits(body.tax || 0); const charges = minorUnits(body.charges || 0); const total = Math.max(0, subtotal - discount + tax + charges); const number = body.number || `VCO-${new Date(body.issueDate || Date.now()).getFullYear()}-${Date.now().toString().slice(-6)}`
   await env.DB.batch([
     env.DB.prepare('INSERT INTO clients (id, name, email) VALUES (?, ?, ?)').bind(clientId, body.client, body.email || null),
-    env.DB.prepare('INSERT INTO invoices (id, invoice_number, client_id, public_token_hash, issue_date, due_date, currency, title, description, notes, subtotal_minor, discount_minor, tax_minor, charges_minor, total_minor, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(invoiceId, number, clientId, tokenHash, body.issueDate, body.dueDate, currency, body.title || null, body.description || null, body.notes || null, subtotal, discount, tax, charges, total, body.status === 'Issued' ? 'Issued' : 'Draft'),
+    env.DB.prepare('INSERT INTO invoices (id, invoice_number, client_id, public_token_hash, public_token, issue_date, due_date, currency, title, description, notes, subtotal_minor, discount_minor, tax_minor, charges_minor, total_minor, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(invoiceId, number, clientId, tokenHash, rawToken, body.issueDate, body.dueDate, currency, body.title || null, body.description || null, body.notes || null, subtotal, discount, tax, charges, total, body.status === 'Issued' ? 'Issued' : 'Draft'),
     ...items.map((item, index) => env.DB.prepare('INSERT INTO invoice_items (id, invoice_id, position, name, description, quantity, unit_price_minor, line_total_minor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id(), invoiceId, index, item.name, item.description, item.quantity, item.unit, item.line)),
   ])
   return json({ id: invoiceId, number, token: rawToken, status: body.status === 'Issued' ? 'Issued' : 'Draft' })
+}
+async function publicLink(request, env, invoiceId) {
+  const error = await adminOnly(request, env); if (error) return error
+  const invoice = await env.DB.prepare('SELECT id, status, public_token FROM invoices WHERE id = ?').bind(invoiceId).first()
+  if (!invoice || invoice.status === 'Draft' || invoice.status === 'Cancelled') return json({ error: 'Invoice is not available for public sharing' }, 400)
+  if (invoice.public_token) return json({ token: invoice.public_token })
+  const rawToken = id(); const tokenHash = await sha256(rawToken)
+  await env.DB.prepare('UPDATE invoices SET public_token = ?, public_token_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(rawToken, tokenHash, invoiceId).run()
+  return json({ token: rawToken })
 }
 
 export default {
@@ -122,6 +138,7 @@ export default {
     if (url.pathname === '/api/webhooks/bachs' && request.method === 'POST') return bachsWebhook(request, env)
     if (url.pathname === '/api/invoices' && request.method === 'GET') { const error = await adminOnly(request, env); return error || json(await listInvoices(env), 200, cors) }
     if (url.pathname === '/api/invoices' && request.method === 'POST') { const error = await adminOnly(request, env); return error || createInvoice(request, env) }
+    if (url.pathname.match(/^\/api\/invoices\/[^/]+\/public-link$/) && request.method === 'POST') return publicLink(request, env, url.pathname.split('/')[3])
     if (url.pathname.match(/^\/api\/invoices\/[^/]+\/issue$/) && request.method === 'POST') { const error = await adminOnly(request, env); if (error) return error; const invoiceId = url.pathname.split('/')[3]; await env.DB.prepare("UPDATE invoices SET status = 'Issued', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Draft'").bind(invoiceId).run(); return json({ ok: true }, 200, cors) }
     if (url.pathname.startsWith('/api/')) { const error = await adminOnly(request, env); return error || json({ error: 'API route not found' }, 404, cors) }
     if (!env.ASSETS) return new Response('Static Assets binding is missing for this Worker environment.', { status: 503, headers: { 'Cache-Control': 'no-store' } })
