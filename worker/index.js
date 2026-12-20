@@ -8,6 +8,7 @@ const hmacHex = async (value, secret) => Array.from(new Uint8Array(await crypto.
 const equal = (a, b) => { if (!a || !b || a.length !== b.length) return false; let result = 0; for (let i = 0; i < a.length; i += 1) result |= a.charCodeAt(i) ^ b.charCodeAt(i); return result === 0 }
 const id = () => crypto.randomUUID()
 const cookieName = 'vco_desk_session'
+const buildVersion = 'auth-diagnostics-1'
 const configuredValue = (value) => {
   const text = String(value ?? '').trim()
   return text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) ? text.slice(1, -1).trim() : text
@@ -97,7 +98,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url); const origin = env.FRONTEND_ORIGIN || '*'; const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' }
     if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) return new Response(null, { status: 204, headers: cors })
-    if (url.pathname === '/api/health' && request.method === 'GET') { const response = { worker: 'ok', database: 'missing', bachs: env.BACHS_API_KEY ? 'configured' : 'missing' }; if (env.DB) { try { const result = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('invoices','payments','payment_events')").first(); response.database = Number(result?.count || 0) === 3 ? 'connected' : 'incomplete' } catch { response.database = 'error' } } return json(response, response.database === 'connected' && response.bachs === 'configured' ? 200 : 503, cors) }
+    if (url.pathname === '/api/health' && request.method === 'GET') { const response = { worker: 'ok', version: buildVersion, database: 'missing', bachs: env.BACHS_API_KEY ? 'configured' : 'missing' }; if (env.DB) { try { const result = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('invoices','payments','payment_events')").first(); response.database = Number(result?.count || 0) === 3 ? 'connected' : 'incomplete' } catch { response.database = 'error' } } return json(response, response.database === 'connected' && response.bachs === 'configured' ? 200 : 503, cors) }
+    if (url.pathname === '/api/auth/status' && request.method === 'GET') return json({ emailConfigured: Boolean(configuredValue(env.ADMIN_EMAIL)), passwordHashConfigured: passwordHashLooksValid(env), sessionSecretConfigured: Boolean(configuredValue(env.SESSION_SECRET)), version: buildVersion }, 200, cors)
     if (url.pathname === '/api/auth/login' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}))
       const configuredEmail = configuredValue(env.ADMIN_EMAIL).toLowerCase()
