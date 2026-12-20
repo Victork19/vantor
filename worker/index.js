@@ -49,7 +49,7 @@ async function checkout(request, env, origin) {
 }
 async function validWebhook(request, raw, env) {
   if (!env.BACHS_WEBHOOK_SECRET) return false
-  const header = request.headers.get('X-Bachs-Signature-V2') || ''; const parts = Object.fromEntries(header.split(',').map((part) => part.trim().split('='))); const timestamp = parts.t; const signatures = header.split(',').map((part) => part.trim()).filter((part) => part.startsWith('v1=')).map((part) => part.slice(3))
+  const header = request.headers.get('X-Bachs-Signature-V2') || ''; const legacySignature = request.headers.get('X-Bachs-Signature') || ''; const timestampHeader = request.headers.get('X-Bachs-Timestamp') || ''; const parts = Object.fromEntries(header.split(',').map((part) => part.trim().split('='))); const timestamp = parts.t || timestampHeader; const signatures = header ? header.split(',').map((part) => part.trim()).filter((part) => part.startsWith('v1=')).map((part) => part.slice(3)) : [legacySignature]
   if (!timestamp || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false
   const expected = await hmacHex(`${timestamp}.${raw}`, env.BACHS_WEBHOOK_SECRET); return signatures.some((signature) => equal(expected, signature))
 }
