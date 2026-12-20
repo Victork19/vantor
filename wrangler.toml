@@ -8,7 +8,8 @@ directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 
-# Add the D1 binding in the Cloudflare dashboard after creating the database.
-# The binding name should be DB. Do not commit a real database ID until the
-# database exists in the target Cloudflare account.
+[[d1_databases]]
+binding = "DB"
+database_name = "vantorco"
+database_id = "966e39f9-1e57-4ed3-aca6-586ab582622b"
 
