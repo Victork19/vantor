@@ -1,0 +1,14 @@
+name = "vantorco-desk"
+main = "worker/index.js"
+compatibility_date = "2026-12-20"
+workers_dev = true
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+# Add the D1 binding in the Cloudflare dashboard after creating the database.
+# The binding name should be DB. Do not commit a real database ID until the
+# database exists in the target Cloudflare account.
+
