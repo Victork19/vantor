@@ -1,6 +1,6 @@
 const json = (data, status = 200, extra = {}) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', ...extra } })
 const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-const unb64 = (value) => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), (char) => char.charCodeAt(0))
+const unb64 = (value) => { const normalized = value.replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(normalized + '='.repeat((4 - normalized.length % 4) % 4)), (char) => char.charCodeAt(0)) }
 const bytes = (value) => new TextEncoder().encode(value)
 const sha256 = async (value) => b64(await crypto.subtle.digest('SHA-256', bytes(value)))
 const hmac = async (value, secret) => b64(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', bytes(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), bytes(value)))
@@ -20,12 +20,14 @@ async function sessionFor(request, env) {
 }
 async function adminOnly(request, env) { return (await sessionFor(request, env)) ? null : json({ error: 'Unauthorized' }, 401) }
 async function verifyPassword(password, env) {
-  const parts = (env.ADMIN_PASSWORD_HASH || '').split('$')
-  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
-  const [, iterations, salt, expected] = parts
-  const key = await crypto.subtle.importKey('raw', bytes(password), 'PBKDF2', false, ['deriveBits'])
-  const actual = b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64(salt), iterations: Number(iterations), hash: 'SHA-256' }, key, 256))
-  return equal(actual, expected)
+  try {
+    const parts = (env.ADMIN_PASSWORD_HASH || '').split('$')
+    if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
+    const [, iterations, salt, expected] = parts
+    const key = await crypto.subtle.importKey('raw', bytes(password), 'PBKDF2', false, ['deriveBits'])
+    const actual = b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64(salt), iterations: Number(iterations), hash: 'SHA-256' }, key, 256))
+    return equal(actual, expected)
+  } catch { return false }
 }
 async function getPublicInvoice(env, rawToken) {
   if (!env.DB || !rawToken) return null
