@@ -30,8 +30,13 @@ function passwordHashLooksValid(env) {
   const iterations = Number(parts[1])
   return Number.isInteger(iterations) && iterations >= 10000 && Boolean(parts[2]) && Boolean(parts[3])
 }
+function adminPasswordConfigured(env) {
+  return Boolean(configuredValue(env.ADMIN_PASSWORD)) || passwordHashLooksValid(env)
+}
 async function verifyPassword(password, env) {
   try {
+    const configuredPassword = configuredValue(env.ADMIN_PASSWORD)
+    if (configuredPassword) return equal(password, configuredPassword)
     const parts = configuredValue(env.ADMIN_PASSWORD_HASH).split('$')
     if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
     const [, iterations, salt, expected] = parts
@@ -99,12 +104,12 @@ export default {
     const url = new URL(request.url); const origin = env.FRONTEND_ORIGIN || '*'; const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' }
     if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) return new Response(null, { status: 204, headers: cors })
     if (url.pathname === '/api/health' && request.method === 'GET') { const response = { worker: 'ok', version: buildVersion, database: 'missing', bachs: env.BACHS_API_KEY ? 'configured' : 'missing' }; if (env.DB) { try { const result = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('invoices','payments','payment_events')").first(); response.database = Number(result?.count || 0) === 3 ? 'connected' : 'incomplete' } catch { response.database = 'error' } } return json(response, response.database === 'connected' && response.bachs === 'configured' ? 200 : 503, cors) }
-    if (url.pathname === '/api/auth/status' && request.method === 'GET') return json({ emailConfigured: Boolean(configuredValue(env.ADMIN_EMAIL)), configuredEmail: configuredValue(env.ADMIN_EMAIL).toLowerCase() || null, passwordHashConfigured: passwordHashLooksValid(env), sessionSecretConfigured: Boolean(configuredValue(env.SESSION_SECRET)), version: buildVersion }, 200, cors)
+    if (url.pathname === '/api/auth/status' && request.method === 'GET') return json({ emailConfigured: Boolean(configuredValue(env.ADMIN_EMAIL)), configuredEmail: configuredValue(env.ADMIN_EMAIL).toLowerCase() || null, passwordConfigured: Boolean(configuredValue(env.ADMIN_PASSWORD)), passwordHashConfigured: passwordHashLooksValid(env), authMethod: configuredValue(env.ADMIN_PASSWORD) ? 'ADMIN_PASSWORD' : 'ADMIN_PASSWORD_HASH', sessionSecretConfigured: Boolean(configuredValue(env.SESSION_SECRET)), version: buildVersion }, 200, cors)
     if (url.pathname === '/api/auth/login' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}))
       const configuredEmail = configuredValue(env.ADMIN_EMAIL).toLowerCase()
       const submittedEmail = String(body.email || '').trim().toLowerCase()
-      if (!configuredEmail || !env.SESSION_SECRET || !passwordHashLooksValid(env)) return json({ error: 'Administrator authentication is not configured correctly' }, 503, cors)
+      if (!configuredEmail || !configuredValue(env.SESSION_SECRET) || !adminPasswordConfigured(env)) return json({ error: 'Administrator authentication is not configured correctly' }, 503, cors)
       if (submittedEmail !== configuredEmail || !await verifyPassword(String(body.password ?? ''), env)) return json({ error: 'Invalid credentials' }, 401, cors)
       const payload = b64(bytes(JSON.stringify({ email: configuredEmail, exp: Date.now() + 8 * 60 * 60 * 1000 })))
       const signature = await hmac(payload, env.SESSION_SECRET)
