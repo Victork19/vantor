@@ -9,6 +9,7 @@ const equal = (a, b) => { if (!a || !b || a.length !== b.length) return false; l
 const id = () => crypto.randomUUID()
 const cookieName = 'vco_desk_session'
 const moneyString = (minor) => (Number(minor) / 100).toFixed(2)
+const minorUnits = (value) => { const text = String(value ?? '0').trim(); const [whole, fraction = ''] = text.split('.'); return (Number(whole || 0) * 100) + Number((fraction + '00').slice(0, 2)) }
 
 async function sessionFor(request, env) {
   const raw = request.headers.get('Cookie')?.match(new RegExp(`${cookieName}=([^;]+)`))?.[1]
@@ -61,17 +62,36 @@ async function bachsWebhook(request, env) {
   if (body.type === 'collection.failed') await env.DB.prepare("UPDATE payments SET status = 'Failed', failed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Pending'").bind(payment.id).run()
   return new Response('Accepted', { status: 200 })
 }
+async function listInvoices(env) {
+  const rows = await env.DB.prepare("SELECT i.*, c.name AS client_name, c.email AS client_email, COALESCE((SELECT SUM(amount_minor) FROM payments p WHERE p.invoice_id = i.id AND p.status = 'Successful'), 0) AS paid_minor FROM invoices i JOIN clients c ON c.id = i.client_id ORDER BY i.created_at DESC").all()
+  return Promise.all(rows.results.map(async (row) => ({ ...row, items: (await env.DB.prepare('SELECT name, description, quantity, unit_price_minor, line_total_minor FROM invoice_items WHERE invoice_id = ? ORDER BY position').bind(row.id).all()).results })))
+}
+async function createInvoice(request, env) {
+  const body = await request.json().catch(() => null); if (!body?.client || !Array.isArray(body.items) || !body.items.length) return json({ error: 'Client and line items are required' }, 400)
+  const invoiceId = id(); const clientId = id(); const rawToken = id(); const tokenHash = await sha256(rawToken); const currency = body.currency || 'NGN'; const items = body.items.map((item) => { const quantity = String(item.quantity || 1); const unit = minorUnits(item.unitPrice ?? item.unit_price_minor / 100); return { name: String(item.name || '').trim(), description: item.description || '', quantity, unit, line: Math.round(Number(quantity) * unit) } }).filter((item) => item.name && item.unit > 0)
+  if (!items.length) return json({ error: 'At least one priced item is required' }, 400)
+  const subtotal = items.reduce((sum, item) => sum + item.line, 0); const discount = minorUnits(body.discount || 0); const tax = minorUnits(body.tax || 0); const charges = minorUnits(body.charges || 0); const total = Math.max(0, subtotal - discount + tax + charges); const number = body.number || `VCO-${new Date(body.issueDate || Date.now()).getFullYear()}-${Date.now().toString().slice(-6)}`
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO clients (id, name, email) VALUES (?, ?, ?)').bind(clientId, body.client, body.email || null),
+    env.DB.prepare('INSERT INTO invoices (id, invoice_number, client_id, public_token_hash, issue_date, due_date, currency, title, description, notes, subtotal_minor, discount_minor, tax_minor, charges_minor, total_minor, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(invoiceId, number, clientId, tokenHash, body.issueDate, body.dueDate, currency, body.title || null, body.description || null, body.notes || null, subtotal, discount, tax, charges, total, body.status === 'Issued' ? 'Issued' : 'Draft'),
+    ...items.map((item, index) => env.DB.prepare('INSERT INTO invoice_items (id, invoice_id, position, name, description, quantity, unit_price_minor, line_total_minor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id(), invoiceId, index, item.name, item.description, item.quantity, item.unit, item.line)),
+  ])
+  return json({ id: invoiceId, number, token: rawToken, status: body.status === 'Issued' ? 'Issued' : 'Draft' })
+}
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url); const origin = env.FRONTEND_ORIGIN || '*'; const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' }
+    const url = new URL(request.url); const origin = env.FRONTEND_ORIGIN || '*'; const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' }
     if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) return new Response(null, { status: 204, headers: cors })
     if (url.pathname === '/api/health' && request.method === 'GET') { const response = { worker: 'ok', database: 'missing', bachs: env.BACHS_API_KEY ? 'configured' : 'missing' }; if (env.DB) { try { const result = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('invoices','payments','payment_events')").first(); response.database = Number(result?.count || 0) === 3 ? 'connected' : 'incomplete' } catch { response.database = 'error' } } return json(response, response.database === 'connected' && response.bachs === 'configured' ? 200 : 503, cors) }
-    if (url.pathname === '/api/auth/login' && request.method === 'POST') { const body = await request.json().catch(() => ({})); if (!env.ADMIN_EMAIL || !env.SESSION_SECRET || body.email !== env.ADMIN_EMAIL || !await verifyPassword(body.password || '', env)) return json({ error: 'Invalid credentials' }, 401, cors); const payload = b64(bytes(JSON.stringify({ email: env.ADMIN_EMAIL, exp: Date.now() + 8 * 60 * 60 * 1000 }))); const signature = await hmac(payload, env.SESSION_SECRET); return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=${payload}.${signature}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=28800` }) }
-    if (url.pathname === '/api/auth/logout' && request.method === 'POST') return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0` })
+    if (url.pathname === '/api/auth/login' && request.method === 'POST') { const body = await request.json().catch(() => ({})); if (!env.ADMIN_EMAIL || !env.SESSION_SECRET || body.email !== env.ADMIN_EMAIL || !await verifyPassword(body.password || '', env)) return json({ error: 'Invalid credentials' }, 401, cors); const payload = b64(bytes(JSON.stringify({ email: env.ADMIN_EMAIL, exp: Date.now() + 8 * 60 * 60 * 1000 }))); const signature = await hmac(payload, env.SESSION_SECRET); return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=${payload}.${signature}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=28800` }) }
+    if (url.pathname === '/api/auth/logout' && request.method === 'POST') return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0` })
     if (url.pathname === '/api/auth/me' && request.method === 'GET') return json({ authenticated: Boolean(await sessionFor(request, env)) }, 200, cors)
+    if (url.pathname.startsWith('/api/public/invoices/') && request.method === 'GET') { const invoice = await getPublicInvoice(env, decodeURIComponent(url.pathname.split('/').pop() || '')); return invoice ? json(invoice, 200, cors) : json({ error: 'Invoice not found' }, 404, cors) }
     if (url.pathname === '/api/payments/checkout' && request.method === 'POST') return checkout(request, env, origin)
     if (url.pathname === '/api/webhooks/bachs' && request.method === 'POST') return bachsWebhook(request, env)
+    if (url.pathname === '/api/invoices' && request.method === 'GET') { const error = await adminOnly(request, env); return error || json(await listInvoices(env), 200, cors) }
+    if (url.pathname === '/api/invoices' && request.method === 'POST') { const error = await adminOnly(request, env); return error || createInvoice(request, env) }
     if (url.pathname.startsWith('/api/')) { const error = await adminOnly(request, env); return error || json({ error: 'API route not found' }, 404, cors) }
     return env.ASSETS.fetch(request)
   },
