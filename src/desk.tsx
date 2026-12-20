@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Component, useEffect, useMemo, useState, type ErrorInfo, type FormEvent, type ReactNode } from 'react'
 import './desk.css'
 
 type InvoiceStatus = 'Draft' | 'Issued' | 'Partially Paid' | 'Paid' | 'Overdue' | 'Cancelled'
@@ -12,8 +12,8 @@ type Invoice = {
 const STORAGE_KEY = 'vantor-desk-invoices-v1'
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 const today = new Date().toISOString().slice(0, 10)
-const money = (value: number, currency = 'NGN') => new Intl.NumberFormat('en-NG', { style: 'currency', currency, maximumFractionDigits: 2 }).format(value)
-const dateLabel = (value: string) => new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(`${value}T12:00:00`))
+const money = (value: number, currency = 'NGN') => { try { return new Intl.NumberFormat('en-NG', { style: 'currency', currency: /^[A-Z]{3}$/.test(currency) ? currency : 'NGN', maximumFractionDigits: 2 }).format(Number.isFinite(value) ? value : 0) } catch { return `NGN ${Number(value || 0).toFixed(2)}` } }
+const dateLabel = (value: string) => { const date = new Date(`${value || ''}T12:00:00`); return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(date) }
 const totalOf = (invoice: Pick<Invoice, 'items' | 'discount' | 'tax' | 'charges'>) => invoice.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0) - invoice.discount + invoice.tax + invoice.charges
 const token = () => {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
@@ -47,7 +47,17 @@ export function DeskRouter() {
     try { invoiceToken = decodeURIComponent(path.split('/').pop() || '') } catch { invoiceToken = '' }
     return <PublicInvoice tokenValue={invoiceToken} />
   }
-  return <DeskApp />
+  return <DeskErrorBoundary><DeskApp /></DeskErrorBoundary>
+}
+
+class DeskErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null }
+  static getDerivedStateFromError(error: Error) { return { error } }
+  componentDidCatch(error: Error, info: ErrorInfo) { console.error('VantorCo Desk render error', error, info) }
+  render() {
+    if (this.state.error) return <div className="desk-error-screen"><h1>Desk could not load</h1><p>{this.state.error.message || 'An unexpected dashboard error occurred.'}</p><button className="desk-primary" onClick={() => window.location.reload()}>Reload Desk</button></div>
+    return this.props.children
+  }
 }
 
 function LoginScreen({ onLogin }: { onLogin: () => void }) {
@@ -62,11 +72,13 @@ function DeskApp() {
   const [view, setView] = useState<'overview' | 'invoices' | 'settings'>('overview')
   const [showCreate, setShowCreate] = useState(false)
   const [notice, setNotice] = useState('')
+  const [loadError, setLoadError] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'All' | InvoiceStatus>('All')
-  useEffect(() => { deskApi('/api/auth/me').then((result) => { setAuthenticated(Boolean(result.authenticated)); if (result.authenticated) return deskApi('/api/invoices').then((rows) => setInvoices(rows.map(fromApiInvoice))) }).catch(() => setAuthenticated(false)) }, [])
+  const loadInvoices = () => deskApi('/api/invoices').then((rows) => { if (!Array.isArray(rows)) throw new Error('The Worker returned an invalid invoice response.') ; setInvoices(rows.map(fromApiInvoice)); setLoadError('') }).catch((error: Error) => setLoadError(error.message || 'Invoices could not be loaded.'))
+  useEffect(() => { deskApi('/api/auth/me').then((result) => { setAuthenticated(Boolean(result.authenticated)); if (result.authenticated) loadInvoices() }).catch(() => setAuthenticated(false)) }, [])
   if (authenticated === null) return <div className="desk-loading">Checking secure workspace…</div>
-  if (!authenticated) return <LoginScreen onLogin={() => { setAuthenticated(true); deskApi('/api/invoices').then((rows) => setInvoices(rows.map(fromApiInvoice))) }} />
+  if (!authenticated) return <LoginScreen onLogin={() => { setAuthenticated(true); loadInvoices() }} />
   const save = (next: Invoice[]) => setInvoices(next)
   const persistInvoice = async (invoice: Invoice) => { const saved = await deskApi('/api/invoices', { method: 'POST', body: JSON.stringify(invoice) }); const rows = await deskApi('/api/invoices'); setInvoices(rows.map((row: any) => { const next = fromApiInvoice(row); return next.id === saved.id ? { ...next, token: saved.token } : next })); setNotice(saved.status === 'Issued' ? 'Invoice issued and ready to share' : 'Draft invoice saved'); window.setTimeout(() => setNotice(''), 2600) }
   const visible = invoices.filter((invoice) => {
@@ -90,6 +102,7 @@ function DeskApp() {
     <main className="desk-main">
       <header className="desk-header"><div><p className="desk-kicker">{view === 'overview' ? 'Workspace overview' : view === 'invoices' ? 'Invoice register' : 'Workspace configuration'}</p><h1>{view === 'overview' ? 'Good morning, Victor.' : view === 'invoices' ? 'Invoices' : 'Settings'}</h1></div><div className="desk-header-actions"><span className="desk-live"><i /> Local workspace</span><button className="desk-primary" onClick={() => setShowCreate(true)}>＋ New invoice</button></div></header>
       {notice && <div className="desk-toast">{notice}</div>}
+      {loadError && <div className="desk-alert">{loadError} <button onClick={loadInvoices}>Retry</button></div>}
       {view === 'overview' && <Overview invoices={invoices} totals={totals} onOpen={() => setView('invoices')} onCreate={() => setShowCreate(true)} />}
       {view === 'invoices' && <InvoiceRegister invoices={visible} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} onIssue={issue} onCopy={copyLink} onCreate={() => setShowCreate(true)} />}
       {view === 'settings' && <Settings />}
