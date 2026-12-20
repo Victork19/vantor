@@ -1,5 +1,3 @@
--- VantorCo Desk relational foundation for Cloudflare D1.
--- Apply with `wrangler d1 migrations apply <database> --remote` after binding D1.
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS admin_users (
@@ -113,3 +111,6 @@ CREATE INDEX IF NOT EXISTS idx_invoices_client ON invoices(client_id);
 CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(invoice_id);
 CREATE INDEX IF NOT EXISTS idx_payment_events_payment ON payment_events(payment_id);
 CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_logs(entity_type, entity_id);
+
+INSERT OR IGNORE INTO business_settings (id, business_name)
+VALUES (1, 'VANTORCO');
