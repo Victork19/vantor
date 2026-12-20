@@ -8,7 +8,7 @@ The repository now includes `wrangler.toml` and a Worker entrypoint for Cloudfla
 
 1. Push this repository to GitHub with the production branch named `main`.
 2. Open **Workers & Pages → Create application → Workers → Connect to Git** and authorize GitHub.
-3. Select the repository and set the Worker name to `vantorco-desk`. The name must match `name` in `wrangler.toml`.
+3. Select the repository and set the Worker name to `vantor`. The name must match `name` in `wrangler.toml`.
 4. Set the root directory to `/`, the build command to `npm run build`, and the deploy command to `npm run deploy:cloudflare`. This applies the versioned D1 migrations to the remote `vantorco` database before deploying the Worker.
 5. Save and deploy. Future pushes to the connected branch will build and deploy automatically.
 

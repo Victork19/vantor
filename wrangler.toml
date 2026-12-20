@@ -1,4 +1,4 @@
-name = "vantorco-desk"
+name = "vantor"
 main = "worker/index.js"
 compatibility_date = "2026-12-20"
 workers_dev = true
