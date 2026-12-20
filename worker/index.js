@@ -8,6 +8,10 @@ const hmacHex = async (value, secret) => Array.from(new Uint8Array(await crypto.
 const equal = (a, b) => { if (!a || !b || a.length !== b.length) return false; let result = 0; for (let i = 0; i < a.length; i += 1) result |= a.charCodeAt(i) ^ b.charCodeAt(i); return result === 0 }
 const id = () => crypto.randomUUID()
 const cookieName = 'vco_desk_session'
+const configuredValue = (value) => {
+  const text = String(value ?? '').trim()
+  return text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) ? text.slice(1, -1).trim() : text
+}
 const moneyString = (minor) => (Number(minor) / 100).toFixed(2)
 const minorUnits = (value) => { const text = String(value ?? '0').trim(); const [whole, fraction = ''] = text.split('.'); return (Number(whole || 0) * 100) + Number((fraction + '00').slice(0, 2)) }
 
@@ -20,14 +24,14 @@ async function sessionFor(request, env) {
 }
 async function adminOnly(request, env) { return (await sessionFor(request, env)) ? null : json({ error: 'Unauthorized' }, 401) }
 function passwordHashLooksValid(env) {
-  const parts = String(env.ADMIN_PASSWORD_HASH || '').trim().split('$')
+  const parts = configuredValue(env.ADMIN_PASSWORD_HASH).split('$')
   if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
   const iterations = Number(parts[1])
   return Number.isInteger(iterations) && iterations >= 10000 && Boolean(parts[2]) && Boolean(parts[3])
 }
 async function verifyPassword(password, env) {
   try {
-    const parts = String(env.ADMIN_PASSWORD_HASH || '').trim().split('$')
+    const parts = configuredValue(env.ADMIN_PASSWORD_HASH).split('$')
     if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
     const [, iterations, salt, expected] = parts
     const count = Number(iterations)
@@ -96,7 +100,7 @@ export default {
     if (url.pathname === '/api/health' && request.method === 'GET') { const response = { worker: 'ok', database: 'missing', bachs: env.BACHS_API_KEY ? 'configured' : 'missing' }; if (env.DB) { try { const result = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('invoices','payments','payment_events')").first(); response.database = Number(result?.count || 0) === 3 ? 'connected' : 'incomplete' } catch { response.database = 'error' } } return json(response, response.database === 'connected' && response.bachs === 'configured' ? 200 : 503, cors) }
     if (url.pathname === '/api/auth/login' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}))
-      const configuredEmail = String(env.ADMIN_EMAIL || '').trim().toLowerCase()
+      const configuredEmail = configuredValue(env.ADMIN_EMAIL).toLowerCase()
       const submittedEmail = String(body.email || '').trim().toLowerCase()
       if (!configuredEmail || !env.SESSION_SECRET || !passwordHashLooksValid(env)) return json({ error: 'Administrator authentication is not configured correctly' }, 503, cors)
       if (submittedEmail !== configuredEmail || !await verifyPassword(String(body.password ?? ''), env)) return json({ error: 'Invalid credentials' }, 401, cors)
