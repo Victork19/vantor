@@ -15,7 +15,15 @@ const today = new Date().toISOString().slice(0, 10)
 const money = (value: number, currency = 'NGN') => new Intl.NumberFormat('en-NG', { style: 'currency', currency, maximumFractionDigits: 2 }).format(value)
 const dateLabel = (value: string) => new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(`${value}T12:00:00`))
 const totalOf = (invoice: Pick<Invoice, 'items' | 'discount' | 'tax' | 'charges'>) => invoice.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0) - invoice.discount + invoice.tax + invoice.charges
-const token = () => `${crypto.randomUUID?.() || Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`
+const token = () => {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
+  if (globalThis.crypto?.getRandomValues) {
+    const bytes = new Uint8Array(24)
+    globalThis.crypto.getRandomValues(bytes)
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  }
+  throw new Error('Secure randomness is unavailable in this browser.')
+}
 const readInvoices = (): Invoice[] => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]') } catch { return [] } }
 
 function statusFor(invoice: Invoice): InvoiceStatus {
@@ -32,7 +40,11 @@ const Arrow = () => <span aria-hidden="true">↗</span>
 
 export function DeskRouter() {
   const path = window.location.pathname
-  if (path.startsWith('/invoice/')) return <PublicInvoice tokenValue={decodeURIComponent(path.split('/').pop() || '')} />
+  if (path.startsWith('/invoice/')) {
+    let invoiceToken = ''
+    try { invoiceToken = decodeURIComponent(path.split('/').pop() || '') } catch { invoiceToken = '' }
+    return <PublicInvoice tokenValue={invoiceToken} />
+  }
   return <DeskApp />
 }
 
@@ -50,7 +62,7 @@ function DeskApp() {
   })
   const totals = useMemo(() => invoices.reduce((acc, invoice) => { const total = totalOf(invoice); const status = statusFor(invoice); acc.value += total; acc.received += invoice.paid; if (status === 'Paid') acc.paid += 1; if (status === 'Overdue') acc.overdue += 1; return acc }, { value: 0, received: 0, paid: 0, overdue: 0 }), [invoices])
   const issue = (invoice: Invoice) => save(invoices.map((item) => item.id === invoice.id ? { ...item, status: 'Issued' } : item))
-  const copyLink = async (invoice: Invoice) => { await navigator.clipboard?.writeText(`${window.location.origin}/invoice/${invoice.token}`); setNotice('Public invoice link copied'); window.setTimeout(() => setNotice(''), 2400) }
+  const copyLink = async (invoice: Invoice) => { try { if (!navigator.clipboard) throw new Error('Clipboard unavailable'); await navigator.clipboard.writeText(`${window.location.origin}/invoice/${invoice.token}`); setNotice('Public invoice link copied') } catch { setNotice('Copy failed — use the View link to copy it manually') } window.setTimeout(() => setNotice(''), 2400) }
   return <div className="desk-shell">
     <aside className="desk-sidebar">
       <a className="desk-brand" href="/"><Mark /><span>VANTORCO<br /><small>DESK</small></span></a>
