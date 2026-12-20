@@ -4,8 +4,6 @@ compatibility_date = "2026-12-20"
 workers_dev = true
 keep_vars = true
 
-[secrets]
-required = ["BACHS_API_KEY"]
 
 [assets]
 directory = "./dist"
