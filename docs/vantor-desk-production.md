@@ -18,7 +18,7 @@ For the public website only, Cloudflare Pages is also valid: use `npm run build`
 
 ## Required before live use
 
-1. Add a Cloudflare Pages Functions or Worker entrypoint and bind a D1 database. Apply the versioned SQL files in `migrations/` without dropping existing data. If `0001` partially ran, apply `0002_repair_vantor_desk.sql`.
+1. Add a Cloudflare Pages Functions or Worker entrypoint and bind a D1 database. Apply the versioned SQL files in `migrations/` without dropping existing data. The deployment command applies `0001` first and then `0002`; do not run the repair migration by itself.
 2. Move invoice reads/writes, token generation, totals calculation, authentication and payment state into server-side functions. Public tokens should be stored as hashes; the raw token is only returned when issuing a link.
 3. Add the administrator session flow with a password hash, HttpOnly/Secure/SameSite cookie, CSRF protection and rate limiting.
 4. Obtain the actual Bachs API documentation and sandbox credentials. The integration must be implemented only from that contract: initiation URL, auth, verification endpoint, webhook event/signature format and supported currencies are currently unknown.
@@ -31,3 +31,5 @@ The Desk UI is functional as a local workspace: it creates drafts, issues invoic
 ## Verification
 
 `npm.cmd run build` passes. Live payment, multi-user authorization, D1 persistence, webhook verification, reconciliation, and mobile browser rendering still require the server integration and Bachs contract above.
+
+After binding D1 and adding `BACHS_API_KEY`, verify the deployment at `/api/health`. It should return HTTP 200 with `worker: "ok"`, `database: "connected"`, and `bachs: "configured"`. It returns 503 when a required binding is missing.
