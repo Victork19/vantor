@@ -16,6 +16,7 @@ export default {
     if (url.pathname === '/api/health' && request.method === 'GET') {
       const response = {
         worker: 'ok',
+        deployment: 'vantor-desk-runtime-check-2026-12-20',
         database: 'missing',
         bachs: env.BACHS_API_KEY ? 'configured' : 'missing',
       }
