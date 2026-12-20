@@ -77,6 +77,7 @@ function DeskApp() {
   const [filter, setFilter] = useState<'All' | InvoiceStatus>('All')
   const loadInvoices = () => deskApi('/api/invoices').then((rows) => { if (!Array.isArray(rows)) throw new Error('The Worker returned an invalid invoice response.') ; setInvoices(rows.map(fromApiInvoice)); setLoadError('') }).catch((error: Error) => setLoadError(error.message || 'Invoices could not be loaded.'))
   useEffect(() => { deskApi('/api/auth/me').then((result) => { setAuthenticated(Boolean(result.authenticated)); if (result.authenticated) loadInvoices() }).catch(() => setAuthenticated(false)) }, [])
+  const totals = useMemo(() => invoices.reduce((acc, invoice) => { const total = totalOf(invoice); const status = statusFor(invoice); acc.value += total; acc.received += invoice.paid; if (status === 'Paid') acc.paid += 1; if (status === 'Overdue') acc.overdue += 1; return acc }, { value: 0, received: 0, paid: 0, overdue: 0 }), [invoices])
   if (authenticated === null) return <div className="desk-loading">Checking secure workspace…</div>
   if (!authenticated) return <LoginScreen onLogin={() => { setAuthenticated(true); loadInvoices() }} />
   const save = (next: Invoice[]) => setInvoices(next)
@@ -85,7 +86,6 @@ function DeskApp() {
     const matchesQuery = `${invoice.number} ${invoice.client} ${invoice.title}`.toLowerCase().includes(query.toLowerCase())
     return matchesQuery && (filter === 'All' || statusFor(invoice) === filter)
   })
-  const totals = useMemo(() => invoices.reduce((acc, invoice) => { const total = totalOf(invoice); const status = statusFor(invoice); acc.value += total; acc.received += invoice.paid; if (status === 'Paid') acc.paid += 1; if (status === 'Overdue') acc.overdue += 1; return acc }, { value: 0, received: 0, paid: 0, overdue: 0 }), [invoices])
   const issue = async (invoice: Invoice) => { await deskApi(`/api/invoices/${invoice.id}/issue`, { method: 'POST' }); const rows = await deskApi('/api/invoices'); setInvoices(rows.map(fromApiInvoice)); setNotice('Invoice issued and ready to share'); window.setTimeout(() => setNotice(''), 2400) }
   const copyLink = async (invoice: Invoice) => { try { if (!navigator.clipboard) throw new Error('Clipboard unavailable'); await navigator.clipboard.writeText(`${window.location.origin}/invoice/${invoice.token}`); setNotice('Public invoice link copied') } catch { setNotice('Copy failed — use the View link to copy it manually') } window.setTimeout(() => setNotice(''), 2400) }
   return <div className="desk-shell">
