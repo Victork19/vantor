@@ -4,6 +4,7 @@ const unb64 = (value) => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/
 const bytes = (value) => new TextEncoder().encode(value)
 const sha256 = async (value) => b64(await crypto.subtle.digest('SHA-256', bytes(value)))
 const hmac = async (value, secret) => b64(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', bytes(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), bytes(value)))
+const hmacHex = async (value, secret) => Array.from(new Uint8Array(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', bytes(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), bytes(value))), (byte) => byte.toString(16).padStart(2, '0')).join('')
 const equal = (a, b) => { if (!a || !b || a.length !== b.length) return false; let result = 0; for (let i = 0; i < a.length; i += 1) result |= a.charCodeAt(i) ^ b.charCodeAt(i); return result === 0 }
 const id = () => crypto.randomUUID()
 const cookieName = 'vco_desk_session'
@@ -49,7 +50,7 @@ async function validWebhook(request, env) {
   if (!env.BACHS_WEBHOOK_SECRET) return false
   const raw = await request.text(); const header = request.headers.get('X-Bachs-Signature-V2') || ''; const parts = Object.fromEntries(header.split(',').map((part) => part.trim().split('='))); const timestamp = parts.t; const signatures = header.split(',').map((part) => part.trim()).filter((part) => part.startsWith('v1=')).map((part) => part.slice(3))
   if (!timestamp || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false
-  const expected = await hmac(`${timestamp}.${raw}`, env.BACHS_WEBHOOK_SECRET); return signatures.some((signature) => equal(expected, signature))
+  const expected = await hmacHex(`${timestamp}.${raw}`, env.BACHS_WEBHOOK_SECRET); return signatures.some((signature) => equal(expected, signature))
 }
 async function bachsWebhook(request, env) {
   if (!await validWebhook(request, env)) return new Response('Invalid signature', { status: 400 })
