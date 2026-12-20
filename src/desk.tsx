@@ -10,6 +10,7 @@ type Invoice = {
 }
 
 const STORAGE_KEY = 'vantor-desk-invoices-v1'
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 const today = new Date().toISOString().slice(0, 10)
 const money = (value: number, currency = 'NGN') => new Intl.NumberFormat('en-NG', { style: 'currency', currency, maximumFractionDigits: 2 }).format(value)
 const dateLabel = (value: string) => new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(`${value}T12:00:00`))
@@ -99,8 +100,19 @@ function PublicInvoice({ tokenValue }: { tokenValue: string }) { const invoice =
 
 function Settings() {
   const [health, setHealth] = useState<{ database?: string; bachs?: string } | null>(null)
-  useEffect(() => { fetch('/api/health').then((response) => response.json()).then(setHealth).catch(() => setHealth(null)) }, [])
+  const [healthError, setHealthError] = useState('')
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/api/health`)
+      .then(async (response) => {
+        const contentType = response.headers.get('content-type') || ''
+        if (!contentType.includes('application/json')) throw new Error(`Health endpoint returned ${response.status} ${response.statusText || 'an unexpected response'}`)
+        const payload = await response.json()
+        setHealth(payload)
+        if (!response.ok) setHealthError(`Worker health check returned ${response.status}`)
+      })
+      .catch((error: Error) => setHealthError(error.message || 'Health endpoint could not be reached'))
+  }, [])
   const bachsReady = health?.bachs === 'configured'
   const databaseReady = health?.database === 'connected'
-  return <div className="desk-content settings-content"><section className="settings-intro"><p className="desk-kicker">Business profile</p><h2>Make the invoice<br /><em>feel like Vantor.</em></h2><p>These settings will shape every invoice you issue. Connect the production backend before entering live business information.</p></section><section className="desk-panel settings-panel"><div className="settings-section"><h3>Business identity</h3><p>Shown to clients on public invoices.</p><div className="form-grid"><label>Business name<input defaultValue="VANTORCO" /></label><label>Business email<input defaultValue="bigvik.dev@gmail.com" /></label><label className="span-2">Business address<textarea rows={3} placeholder="Your registered business address" /></label></div></div><div className="settings-section"><h3>Invoice preferences</h3><p>Defaults for new invoices.</p><div className="form-grid"><label>Invoice prefix<input defaultValue="VCO" /></label><label>Default currency<select defaultValue="NGN"><option>NGN — Nigerian Naira</option><option>USD — US Dollar</option><option>GBP — Pound Sterling</option></select></label><label>Payment terms<input defaultValue="14 days" /></label><label>Default notes<input placeholder="A short thank-you or payment note" /></label></div></div><div className="provider-note"><span className={bachsReady ? 'provider-ok' : ''}>◉</span><div><strong>Payment provider</strong><p>{health ? bachsReady ? 'Bachs credentials are available to the Worker. Checkout routes and webhook verification must still be deployed before accepting live payments.' : 'The Worker cannot see BACHS_API_KEY in this environment.' : 'Checking the Worker configuration…'}</p><p className="provider-detail">D1: {databaseReady ? 'connected' : health ? health.database || 'unavailable' : 'checking'} · Bachs: {bachsReady ? 'configured' : health ? 'not configured' : 'checking'}</p></div><span className={`status ${bachsReady ? 'status-paid' : 'status-draft'}`}>{bachsReady ? 'Configured' : 'Checking'}</span></div></section></div>
+  return <div className="desk-content settings-content"><section className="settings-intro"><p className="desk-kicker">Business profile</p><h2>Make the invoice<br /><em>feel like Vantor.</em></h2><p>These settings will shape every invoice you issue. Connect the production backend before entering live business information.</p></section><section className="desk-panel settings-panel"><div className="settings-section"><h3>Business identity</h3><p>Shown to clients on public invoices.</p><div className="form-grid"><label>Business name<input defaultValue="VANTORCO" /></label><label>Business email<input defaultValue="bigvik.dev@gmail.com" /></label><label className="span-2">Business address<textarea rows={3} placeholder="Your registered business address" /></label></div></div><div className="settings-section"><h3>Invoice preferences</h3><p>Defaults for new invoices.</p><div className="form-grid"><label>Invoice prefix<input defaultValue="VCO" /></label><label>Default currency<select defaultValue="NGN"><option>NGN — Nigerian Naira</option><option>USD — US Dollar</option><option>GBP — Pound Sterling</option></select></label><label>Payment terms<input defaultValue="14 days" /></label><label>Default notes<input placeholder="A short thank-you or payment note" /></label></div></div><div className="provider-note"><span className={bachsReady ? 'provider-ok' : ''}>◉</span><div><strong>Payment provider</strong><p>{healthError || (health ? bachsReady ? 'Bachs credentials are available to the Worker. Checkout routes and webhook verification must still be deployed before accepting live payments.' : 'The Worker cannot see BACHS_API_KEY in this environment.' : 'Checking the Worker configuration…')}</p><p className="provider-detail">D1: {databaseReady ? 'connected' : health ? health.database || 'unavailable' : healthError ? 'unreachable' : 'checking'} · Bachs: {bachsReady ? 'configured' : health ? 'not configured' : healthError ? 'unreachable' : 'checking'}</p></div><span className={`status ${bachsReady ? 'status-paid' : healthError ? 'status-overdue' : 'status-draft'}`}>{bachsReady ? 'Configured' : healthError ? 'Unavailable' : 'Checking'}</span></div></section></div>
 }

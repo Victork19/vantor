@@ -1,6 +1,17 @@
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
+    const allowedOrigin = env.FRONTEND_ORIGIN || '*'
+    const corsHeaders = {
+      'Access-Control-Allow-Origin': allowedOrigin,
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Vary': 'Origin',
+    }
+
+    if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) {
+      return new Response(null, { status: 204, headers: corsHeaders })
+    }
 
     if (url.pathname === '/api/health' && request.method === 'GET') {
       const response = {
@@ -19,7 +30,7 @@ export default {
         }
       }
       const status = response.database === 'connected' && response.bachs === 'configured' ? 200 : 503
-      return Response.json(response, { status, headers: { 'Cache-Control': 'no-store' } })
+      return Response.json(response, { status, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } })
     }
 
     // Keep API traffic reserved for the server-side Desk implementation.
