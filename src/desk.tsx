@@ -74,7 +74,7 @@ function DeskApp() {
     return matchesQuery && (filter === 'All' || statusFor(invoice) === filter)
   })
   const totals = useMemo(() => invoices.reduce((acc, invoice) => { const total = totalOf(invoice); const status = statusFor(invoice); acc.value += total; acc.received += invoice.paid; if (status === 'Paid') acc.paid += 1; if (status === 'Overdue') acc.overdue += 1; return acc }, { value: 0, received: 0, paid: 0, overdue: 0 }), [invoices])
-  const issue = (invoice: Invoice) => save(invoices.map((item) => item.id === invoice.id ? { ...item, status: 'Issued' } : item))
+  const issue = async (invoice: Invoice) => { await deskApi(`/api/invoices/${invoice.id}/issue`, { method: 'POST' }); const rows = await deskApi('/api/invoices'); setInvoices(rows.map(fromApiInvoice)); setNotice('Invoice issued and ready to share'); window.setTimeout(() => setNotice(''), 2400) }
   const copyLink = async (invoice: Invoice) => { try { if (!navigator.clipboard) throw new Error('Clipboard unavailable'); await navigator.clipboard.writeText(`${window.location.origin}/invoice/${invoice.token}`); setNotice('Public invoice link copied') } catch { setNotice('Copy failed — use the View link to copy it manually') } window.setTimeout(() => setNotice(''), 2400) }
   return <div className="desk-shell">
     <aside className="desk-sidebar">
