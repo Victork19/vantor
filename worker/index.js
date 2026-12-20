@@ -47,15 +47,15 @@ async function checkout(request, env, origin) {
   await env.DB.prepare('INSERT INTO payments (id, invoice_id, payment_reference, provider_reference, provider, amount_minor, currency, status, provider_metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id(), invoice.id, reference, result.checkout_id || null, 'bachs', amount, invoice.currency, 'Pending', JSON.stringify(result)).run()
   return json({ checkout_url: result.checkout_url, checkout_id: result.checkout_id })
 }
-async function validWebhook(request, env) {
+async function validWebhook(request, raw, env) {
   if (!env.BACHS_WEBHOOK_SECRET) return false
-  const raw = await request.text(); const header = request.headers.get('X-Bachs-Signature-V2') || ''; const parts = Object.fromEntries(header.split(',').map((part) => part.trim().split('='))); const timestamp = parts.t; const signatures = header.split(',').map((part) => part.trim()).filter((part) => part.startsWith('v1=')).map((part) => part.slice(3))
+  const header = request.headers.get('X-Bachs-Signature-V2') || ''; const parts = Object.fromEntries(header.split(',').map((part) => part.trim().split('='))); const timestamp = parts.t; const signatures = header.split(',').map((part) => part.trim()).filter((part) => part.startsWith('v1=')).map((part) => part.slice(3))
   if (!timestamp || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false
   const expected = await hmacHex(`${timestamp}.${raw}`, env.BACHS_WEBHOOK_SECRET); return signatures.some((signature) => equal(expected, signature))
 }
 async function bachsWebhook(request, env) {
-  if (!await validWebhook(request, env)) return new Response('Invalid signature', { status: 400 })
-  const body = JSON.parse(await request.clone().text()); const event = body.data || {}; if (!env.DB || !body.id) return new Response('Accepted', { status: 200 })
+  const raw = await request.text(); if (!await validWebhook(request, raw, env)) return new Response('Invalid signature', { status: 400 })
+  const body = JSON.parse(raw); const event = body.data || {}; if (!env.DB || !body.id) return new Response('Accepted', { status: 200 })
   try { await env.DB.prepare('INSERT INTO payment_events (id, provider_event_id, event_type, payload_json, verified) VALUES (?, ?, ?, ?, 1)').bind(id(), body.id, body.type || 'unknown', JSON.stringify(body)).run() } catch { return new Response('Accepted', { status: 200 }) }
   const payment = await env.DB.prepare('SELECT * FROM payments WHERE provider_reference = ? OR payment_reference = ?').bind(event.checkout_id || '', event.reference || '').first(); if (!payment) return new Response('Accepted', { status: 200 })
   if (body.type === 'collection.succeeded' && event.status === 'SUCCEEDED' && Number(event.amount) * 100 === Number(payment.amount_minor) && event.currency === payment.currency) await env.DB.prepare("UPDATE payments SET status = 'Successful', successful_at = CURRENT_TIMESTAMP WHERE id = ?").bind(payment.id).run()
