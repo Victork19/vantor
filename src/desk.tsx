@@ -68,7 +68,7 @@ function DeskApp() {
   if (authenticated === null) return <div className="desk-loading">Checking secure workspace…</div>
   if (!authenticated) return <LoginScreen onLogin={() => { setAuthenticated(true); deskApi('/api/invoices').then((rows) => setInvoices(rows.map(fromApiInvoice))) }} />
   const save = (next: Invoice[]) => setInvoices(next)
-  const persistInvoice = async (invoice: Invoice) => { const saved = await deskApi('/api/invoices', { method: 'POST', body: JSON.stringify(invoice) }); const rows = await deskApi('/api/invoices'); setInvoices(rows.map(fromApiInvoice)); setNotice(saved.status === 'Issued' ? 'Invoice issued and ready to share' : 'Draft invoice saved'); window.setTimeout(() => setNotice(''), 2600) }
+  const persistInvoice = async (invoice: Invoice) => { const saved = await deskApi('/api/invoices', { method: 'POST', body: JSON.stringify(invoice) }); const rows = await deskApi('/api/invoices'); setInvoices(rows.map((row: any) => { const next = fromApiInvoice(row); return next.id === saved.id ? { ...next, token: saved.token } : next })); setNotice(saved.status === 'Issued' ? 'Invoice issued and ready to share' : 'Draft invoice saved'); window.setTimeout(() => setNotice(''), 2600) }
   const visible = invoices.filter((invoice) => {
     const matchesQuery = `${invoice.number} ${invoice.client} ${invoice.title}`.toLowerCase().includes(query.toLowerCase())
     return matchesQuery && (filter === 'All' || statusFor(invoice) === filter)
