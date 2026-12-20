@@ -1,49 +1,77 @@
+const json = (data, status = 200, extra = {}) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', ...extra } })
+const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+const unb64 = (value) => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), (char) => char.charCodeAt(0))
+const bytes = (value) => new TextEncoder().encode(value)
+const sha256 = async (value) => b64(await crypto.subtle.digest('SHA-256', bytes(value)))
+const hmac = async (value, secret) => b64(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', bytes(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), bytes(value)))
+const equal = (a, b) => { if (!a || !b || a.length !== b.length) return false; let result = 0; for (let i = 0; i < a.length; i += 1) result |= a.charCodeAt(i) ^ b.charCodeAt(i); return result === 0 }
+const id = () => crypto.randomUUID()
+const cookieName = 'vco_desk_session'
+const moneyString = (minor) => (Number(minor) / 100).toFixed(2)
+
+async function sessionFor(request, env) {
+  const raw = request.headers.get('Cookie')?.match(new RegExp(`${cookieName}=([^;]+)`))?.[1]
+  if (!raw || !env.SESSION_SECRET) return null
+  const [payload, signature] = raw.split('.')
+  if (!payload || !equal(await hmac(payload, env.SESSION_SECRET), signature)) return null
+  try { const data = JSON.parse(new TextDecoder().decode(unb64(payload))); return data.exp > Date.now() ? data : null } catch { return null }
+}
+async function adminOnly(request, env) { return (await sessionFor(request, env)) ? null : json({ error: 'Unauthorized' }, 401) }
+async function verifyPassword(password, env) {
+  const parts = (env.ADMIN_PASSWORD_HASH || '').split('$')
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
+  const [, iterations, salt, expected] = parts
+  const key = await crypto.subtle.importKey('raw', bytes(password), 'PBKDF2', false, ['deriveBits'])
+  const actual = b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64(salt), iterations: Number(iterations), hash: 'SHA-256' }, key, 256))
+  return equal(actual, expected)
+}
+async function getPublicInvoice(env, rawToken) {
+  if (!env.DB || !rawToken) return null
+  const hash = await sha256(rawToken)
+  const invoice = await env.DB.prepare('SELECT i.*, c.name AS client_name, c.email AS client_email FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.public_token_hash = ?').bind(hash).first()
+  if (!invoice) return null
+  const items = await env.DB.prepare('SELECT name, description, quantity, unit_price_minor, line_total_minor FROM invoice_items WHERE invoice_id = ? ORDER BY position').bind(invoice.id).all()
+  const paid = await env.DB.prepare("SELECT COALESCE(SUM(amount_minor), 0) AS paid FROM payments WHERE invoice_id = ? AND status = 'Successful'").bind(invoice.id).first()
+  return { ...invoice, items: items.results, paid_minor: Number(paid?.paid || 0) }
+}
+async function checkout(request, env, origin) {
+  if (!env.DB || !env.BACHS_API_KEY) return json({ error: 'Payment provider is not configured' }, 503)
+  const body = await request.json().catch(() => null); const invoice = await getPublicInvoice(env, body?.token)
+  if (!invoice || invoice.status === 'Draft' || invoice.status === 'Cancelled') return json({ error: 'Invoice is not payable' }, 400)
+  const amount = Number(invoice.total_minor) - Number(invoice.paid_minor); if (amount <= 0) return json({ error: 'Invoice is already paid' }, 400)
+  const reference = `vco_${id().replaceAll('-', '')}`
+  const response = await fetch('https://api.bachs.io/v1/checkout-sessions', { method: 'POST', headers: { Authorization: `Bearer ${env.BACHS_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ pricing: { currency: invoice.currency, amount: moneyString(amount) }, customer: invoice.client_email ? { email: invoice.client_email, name: invoice.client_name } : undefined, reference, metadata: { invoice_id: invoice.id }, success_url: `${origin}/invoice/${encodeURIComponent(body.token)}?checkout_id={CHECKOUT_ID}`, cancel_url: `${origin}/invoice/${encodeURIComponent(body.token)}` }) })
+  const result = await response.json().catch(() => ({})); if (!response.ok || !result.checkout_url) return json({ error: 'Bachs checkout could not be created' }, 502)
+  await env.DB.prepare('INSERT INTO payments (id, invoice_id, payment_reference, provider_reference, provider, amount_minor, currency, status, provider_metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id(), invoice.id, reference, result.checkout_id || null, 'bachs', amount, invoice.currency, 'Pending', JSON.stringify(result)).run()
+  return json({ checkout_url: result.checkout_url, checkout_id: result.checkout_id })
+}
+async function validWebhook(request, env) {
+  if (!env.BACHS_WEBHOOK_SECRET) return false
+  const raw = await request.text(); const header = request.headers.get('X-Bachs-Signature-V2') || ''; const parts = Object.fromEntries(header.split(',').map((part) => part.trim().split('='))); const timestamp = parts.t; const signatures = header.split(',').map((part) => part.trim()).filter((part) => part.startsWith('v1=')).map((part) => part.slice(3))
+  if (!timestamp || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false
+  const expected = await hmac(`${timestamp}.${raw}`, env.BACHS_WEBHOOK_SECRET); return signatures.some((signature) => equal(expected, signature))
+}
+async function bachsWebhook(request, env) {
+  if (!await validWebhook(request, env)) return new Response('Invalid signature', { status: 400 })
+  const body = JSON.parse(await request.clone().text()); const event = body.data || {}; if (!env.DB || !body.id) return new Response('Accepted', { status: 200 })
+  try { await env.DB.prepare('INSERT INTO payment_events (id, provider_event_id, event_type, payload_json, verified) VALUES (?, ?, ?, ?, 1)').bind(id(), body.id, body.type || 'unknown', JSON.stringify(body)).run() } catch { return new Response('Accepted', { status: 200 }) }
+  const payment = await env.DB.prepare('SELECT * FROM payments WHERE provider_reference = ? OR payment_reference = ?').bind(event.checkout_id || '', event.reference || '').first(); if (!payment) return new Response('Accepted', { status: 200 })
+  if (body.type === 'collection.succeeded' && event.status === 'SUCCEEDED' && Number(event.amount) * 100 === Number(payment.amount_minor) && event.currency === payment.currency) await env.DB.prepare("UPDATE payments SET status = 'Successful', successful_at = CURRENT_TIMESTAMP WHERE id = ?").bind(payment.id).run()
+  if (body.type === 'collection.failed') await env.DB.prepare("UPDATE payments SET status = 'Failed', failed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Pending'").bind(payment.id).run()
+  return new Response('Accepted', { status: 200 })
+}
+
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url)
-    const allowedOrigin = env.FRONTEND_ORIGIN || '*'
-    const corsHeaders = {
-      'Access-Control-Allow-Origin': allowedOrigin,
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-      'Vary': 'Origin',
-    }
-
-    if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) {
-      return new Response(null, { status: 204, headers: corsHeaders })
-    }
-
-    if (url.pathname === '/api/health' && request.method === 'GET') {
-      const response = {
-        worker: 'ok',
-        deployment: 'vantor-desk-runtime-check-2026-12-20',
-        database: 'missing',
-        bachs: env.BACHS_API_KEY ? 'configured' : 'missing',
-      }
-      if (env.DB) {
-        try {
-          const result = await env.DB.prepare(
-            "SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('invoices','payments','payment_events')",
-          ).first()
-          response.database = Number(result?.count || 0) === 3 ? 'connected' : 'incomplete'
-        } catch {
-          response.database = 'error'
-        }
-      }
-      const status = response.database === 'connected' && response.bachs === 'configured' ? 200 : 503
-      return Response.json(response, { status, headers: { ...corsHeaders, 'Cache-Control': 'no-store' } })
-    }
-
-    // Keep API traffic reserved for the server-side Desk implementation.
-    // Returning an explicit response prevents the SPA from masking an API
-    // deployment/configuration mistake.
-    if (url.pathname.startsWith('/api/')) {
-      return Response.json(
-        { error: 'Desk API is not configured in this deployment.' },
-        { status: 503, headers: { 'Cache-Control': 'no-store' } },
-      )
-    }
-
+    const url = new URL(request.url); const origin = env.FRONTEND_ORIGIN || '*'; const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' }
+    if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) return new Response(null, { status: 204, headers: cors })
+    if (url.pathname === '/api/health' && request.method === 'GET') { const response = { worker: 'ok', database: 'missing', bachs: env.BACHS_API_KEY ? 'configured' : 'missing' }; if (env.DB) { try { const result = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('invoices','payments','payment_events')").first(); response.database = Number(result?.count || 0) === 3 ? 'connected' : 'incomplete' } catch { response.database = 'error' } } return json(response, response.database === 'connected' && response.bachs === 'configured' ? 200 : 503, cors) }
+    if (url.pathname === '/api/auth/login' && request.method === 'POST') { const body = await request.json().catch(() => ({})); if (!env.ADMIN_EMAIL || !env.SESSION_SECRET || body.email !== env.ADMIN_EMAIL || !await verifyPassword(body.password || '', env)) return json({ error: 'Invalid credentials' }, 401, cors); const payload = b64(bytes(JSON.stringify({ email: env.ADMIN_EMAIL, exp: Date.now() + 8 * 60 * 60 * 1000 }))); const signature = await hmac(payload, env.SESSION_SECRET); return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=${payload}.${signature}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=28800` }) }
+    if (url.pathname === '/api/auth/logout' && request.method === 'POST') return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0` })
+    if (url.pathname === '/api/auth/me' && request.method === 'GET') return json({ authenticated: Boolean(await sessionFor(request, env)) }, 200, cors)
+    if (url.pathname === '/api/payments/checkout' && request.method === 'POST') return checkout(request, env, origin)
+    if (url.pathname === '/api/webhooks/bachs' && request.method === 'POST') return bachsWebhook(request, env)
+    if (url.pathname.startsWith('/api/')) { const error = await adminOnly(request, env); return error || json({ error: 'API route not found' }, 404, cors) }
     return env.ASSETS.fetch(request)
   },
 }
