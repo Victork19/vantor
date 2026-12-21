@@ -115,7 +115,7 @@ function DeskApp() {
       {view === 'invoices' && <InvoiceRegister invoices={visible} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} onIssue={issue} onCopy={copyLink} onCreate={() => setShowCreate(true)} />}
       {view === 'settings' && <Settings />}
     </main>
-    {showCreate && <CreateInvoice onClose={() => setShowCreate(false)} onSave={(invoice) => { void persistInvoice(invoice); setShowCreate(false); setView('invoices') }} />}
+    {showCreate && <CreateInvoice onClose={() => setShowCreate(false)} onSave={async (invoice) => { setNotice('Saving invoice…'); setShowCreate(false); setView('invoices'); try { await persistInvoice(invoice); setNotice('Invoice created successfully') } catch (error) { setNotice(error instanceof Error ? error.message : 'Invoice could not be created') } window.setTimeout(() => setNotice(''), 3000) }} />}
   </div>
 }
 
