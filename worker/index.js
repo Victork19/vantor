@@ -8,7 +8,7 @@ const hmacHex = async (value, secret) => Array.from(new Uint8Array(await crypto.
 const equal = (a, b) => { if (!a || !b || a.length !== b.length) return false; let result = 0; for (let i = 0; i < a.length; i += 1) result |= a.charCodeAt(i) ^ b.charCodeAt(i); return result === 0 }
 const id = () => crypto.randomUUID()
 const cookieName = 'vco_desk_session'
-const buildVersion = 'auth-diagnostics-1'
+const buildVersion = 'checkout-diagnostics-2'
 const configuredValue = (value) => {
   const text = String(value ?? '').trim()
   return text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) ? text.slice(1, -1).trim() : text
@@ -67,7 +67,7 @@ async function checkout(request, env, origin) {
   const result = await response.json().catch(() => ({})); const checkoutUrl = result.checkout_url || result.checkoutUrl; const checkoutId = result.checkout_id || result.checkoutId
   if (!response.ok || !checkoutUrl) {
     const providerMessage = result.error?.message || result.message || result.detail || `Provider returned HTTP ${response.status}`
-    return json({ error: `Bachs checkout could not be created: ${providerMessage}` }, 502, cors)
+    return json({ error: `Bachs checkout could not be created [${buildVersion}]: ${providerMessage}` }, 502, cors)
   }
   await env.DB.prepare('INSERT INTO payments (id, invoice_id, payment_reference, provider_reference, provider, amount_minor, currency, status, provider_metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id(), invoice.id, reference, checkoutId || null, 'bachs', amount, invoice.currency, 'Pending', JSON.stringify(result)).run()
   return json({ checkout_url: checkoutUrl, checkout_id: checkoutId }, 200, cors)
