@@ -33,6 +33,11 @@ function passwordHashLooksValid(env) {
 function adminPasswordConfigured(env) {
   return Boolean(configuredValue(env.ADMIN_PASSWORD)) || passwordHashLooksValid(env)
 }
+function sessionLifetimeSeconds(env) {
+  const requestedDays = Number(configuredValue(env.SESSION_MAX_AGE_DAYS) || 30)
+  const days = Number.isFinite(requestedDays) ? Math.min(365, Math.max(1, requestedDays)) : 30
+  return Math.round(days * 24 * 60 * 60)
+}
 async function verifyPassword(password, env) {
   try {
     const configuredPassword = configuredValue(env.ADMIN_PASSWORD)
@@ -132,9 +137,10 @@ export default {
       const submittedEmail = String(body.email || '').trim().toLowerCase()
       if (!configuredEmail || !configuredValue(env.SESSION_SECRET) || !adminPasswordConfigured(env)) return json({ error: 'Administrator authentication is not configured correctly' }, 503, cors)
       if (submittedEmail !== configuredEmail || !await verifyPassword(String(body.password ?? ''), env)) return json({ error: 'Invalid credentials' }, 401, cors)
-      const payload = b64(bytes(JSON.stringify({ email: configuredEmail, exp: Date.now() + 8 * 60 * 60 * 1000 })))
+      const maxAge = sessionLifetimeSeconds(env)
+      const payload = b64(bytes(JSON.stringify({ email: configuredEmail, exp: Date.now() + maxAge * 1000 })))
       const signature = await hmac(payload, env.SESSION_SECRET)
-      return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=${payload}.${signature}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=28800` })
+      return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=${payload}.${signature}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${maxAge}` })
     }
     if (url.pathname === '/api/auth/logout' && request.method === 'POST') return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0` })
     if (url.pathname === '/api/auth/me' && request.method === 'GET') return json({ authenticated: Boolean(await sessionFor(request, env)) }, 200, cors)
