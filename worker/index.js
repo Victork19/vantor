@@ -64,9 +64,13 @@ async function checkout(request, env, origin) {
   const amount = Number(invoice.total_minor) - Number(invoice.paid_minor); if (amount <= 0) return json({ error: 'Invoice is already paid' }, 400, cors)
   const reference = `vco_${id().replaceAll('-', '')}`
   const response = await fetch('https://api.bachs.io/v1/checkout-sessions', { method: 'POST', headers: { Authorization: `Bearer ${env.BACHS_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ pricing: { currency: invoice.currency, amount: moneyString(amount) }, customer: invoice.client_email ? { email: invoice.client_email, name: invoice.client_name } : undefined, reference, metadata: { invoice_id: invoice.id }, success_url: `${origin}/invoice/${encodeURIComponent(body.token)}?checkout_id={CHECKOUT_ID}`, cancel_url: `${origin}/invoice/${encodeURIComponent(body.token)}` }) })
-  const result = await response.json().catch(() => ({})); if (!response.ok || !result.checkout_url) return json({ error: 'Bachs checkout could not be created' }, 502, cors)
-  await env.DB.prepare('INSERT INTO payments (id, invoice_id, payment_reference, provider_reference, provider, amount_minor, currency, status, provider_metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id(), invoice.id, reference, result.checkout_id || null, 'bachs', amount, invoice.currency, 'Pending', JSON.stringify(result)).run()
-  return json({ checkout_url: result.checkout_url, checkout_id: result.checkout_id }, 200, cors)
+  const result = await response.json().catch(() => ({})); const checkoutUrl = result.checkout_url || result.checkoutUrl; const checkoutId = result.checkout_id || result.checkoutId
+  if (!response.ok || !checkoutUrl) {
+    const providerMessage = result.error?.message || result.message || result.detail || `Provider returned HTTP ${response.status}`
+    return json({ error: `Bachs checkout could not be created: ${providerMessage}` }, 502, cors)
+  }
+  await env.DB.prepare('INSERT INTO payments (id, invoice_id, payment_reference, provider_reference, provider, amount_minor, currency, status, provider_metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id(), invoice.id, reference, checkoutId || null, 'bachs', amount, invoice.currency, 'Pending', JSON.stringify(result)).run()
+  return json({ checkout_url: checkoutUrl, checkout_id: checkoutId }, 200, cors)
 }
 async function validWebhook(request, raw, env) {
   if (!env.BACHS_WEBHOOK_SECRET) return false
