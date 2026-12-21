@@ -57,15 +57,16 @@ async function getPublicInvoice(env, rawToken) {
   return { ...invoice, items: items.results, paid_minor: Number(paid?.paid || 0) }
 }
 async function checkout(request, env, origin) {
-  if (!env.DB || !env.BACHS_API_KEY) return json({ error: 'Payment provider is not configured' }, 503)
+  const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' }
+  if (!env.DB || !env.BACHS_API_KEY) return json({ error: 'Payment provider is not configured' }, 503, cors)
   const body = await request.json().catch(() => null); const invoice = await getPublicInvoice(env, body?.token)
-  if (!invoice || invoice.status === 'Draft' || invoice.status === 'Cancelled') return json({ error: 'Invoice is not payable' }, 400)
-  const amount = Number(invoice.total_minor) - Number(invoice.paid_minor); if (amount <= 0) return json({ error: 'Invoice is already paid' }, 400)
+  if (!invoice || invoice.status === 'Draft' || invoice.status === 'Cancelled') return json({ error: 'Invoice is not payable' }, 400, cors)
+  const amount = Number(invoice.total_minor) - Number(invoice.paid_minor); if (amount <= 0) return json({ error: 'Invoice is already paid' }, 400, cors)
   const reference = `vco_${id().replaceAll('-', '')}`
   const response = await fetch('https://api.bachs.io/v1/checkout-sessions', { method: 'POST', headers: { Authorization: `Bearer ${env.BACHS_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ pricing: { currency: invoice.currency, amount: moneyString(amount) }, customer: invoice.client_email ? { email: invoice.client_email, name: invoice.client_name } : undefined, reference, metadata: { invoice_id: invoice.id }, success_url: `${origin}/invoice/${encodeURIComponent(body.token)}?checkout_id={CHECKOUT_ID}`, cancel_url: `${origin}/invoice/${encodeURIComponent(body.token)}` }) })
-  const result = await response.json().catch(() => ({})); if (!response.ok || !result.checkout_url) return json({ error: 'Bachs checkout could not be created' }, 502)
+  const result = await response.json().catch(() => ({})); if (!response.ok || !result.checkout_url) return json({ error: 'Bachs checkout could not be created' }, 502, cors)
   await env.DB.prepare('INSERT INTO payments (id, invoice_id, payment_reference, provider_reference, provider, amount_minor, currency, status, provider_metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id(), invoice.id, reference, result.checkout_id || null, 'bachs', amount, invoice.currency, 'Pending', JSON.stringify(result)).run()
-  return json({ checkout_url: result.checkout_url, checkout_id: result.checkout_id })
+  return json({ checkout_url: result.checkout_url, checkout_id: result.checkout_id }, 200, cors)
 }
 async function validWebhook(request, raw, env) {
   if (!env.BACHS_WEBHOOK_SECRET) return false
