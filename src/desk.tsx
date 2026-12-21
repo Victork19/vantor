@@ -11,6 +11,11 @@ type Invoice = {
 
 const STORAGE_KEY = 'vantor-desk-invoices-v1'
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+let activePublicToken = ''
+const alert = (message: string) => {
+  if (message === 'Payment provider configuration is required before checkout can be enabled.') return void startBachsCheckout(activePublicToken)
+  window.alert(message)
+}
 const today = new Date().toISOString().slice(0, 10)
 const money = (value: number, currency = 'NGN') => { try { return new Intl.NumberFormat('en-NG', { style: 'currency', currency: /^[A-Z]{3}$/.test(currency) ? currency : 'NGN', maximumFractionDigits: 2 }).format(Number.isFinite(value) ? value : 0) } catch { return `NGN ${Number(value || 0).toFixed(2)}` } }
 const dateLabel = (value: string) => { const date = new Date(`${value || ''}T12:00:00`); return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(date) }
@@ -45,6 +50,7 @@ export function DeskRouter() {
   if (path.startsWith('/invoice/')) {
     let invoiceToken = ''
     try { invoiceToken = decodeURIComponent(path.split('/').pop() || '') } catch { invoiceToken = '' }
+    activePublicToken = invoiceToken
     return <PublicInvoice tokenValue={invoiceToken} />
   }
   return <DeskErrorBoundary><DeskApp /></DeskErrorBoundary>
@@ -138,6 +144,16 @@ function CreateInvoice({ onClose, onSave }: { onClose: () => void; onSave: (invo
 
 function PublicInvoice({ tokenValue }: { tokenValue: string }) { const [invoice, setInvoice] = useState<Invoice | null | undefined>(undefined); useEffect(() => { deskApi(`/api/public/invoices/${encodeURIComponent(tokenValue)}`).then((row) => setInvoice(fromApiInvoice(row))).catch(() => setInvoice(readInvoices().find((item) => item.token === tokenValue) || null)) }, [tokenValue]); if (invoice === undefined) return <div className="desk-loading">Loading invoice…</div>; return <LocalPublicInvoice tokenValue={tokenValue} override={invoice} /> }
 function LocalPublicInvoice({ tokenValue, override }: { tokenValue: string; override?: Invoice | null }) { const invoice = override === undefined ? readInvoices().find((item) => item.token === tokenValue) : override; if (!invoice) return <div className="public-shell public-missing"><Mark /><h1>We couldn’t find that invoice.</h1><p>The link may be incomplete or the invoice may no longer be available.</p><a href="/">Return to Vantor</a></div>; const total = totalOf(invoice); const status = statusFor(invoice); return <div className="public-shell"><header className="public-header"><a className="desk-brand" href="/"><Mark /><span>VANTORCO<br /><small>DESK</small></span></a><button onClick={() => window.print()}>Print / save PDF</button></header><main className="invoice-paper"><div className="paper-top"><div><p className="desk-kicker">Invoice</p><h1>{invoice.number}</h1></div><span className={`status status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></div><div className="paper-meta"><div><small>Issued to</small><strong>{invoice.client}</strong>{invoice.email && <span>{invoice.email}</span>}</div><div><small>Issue date</small><strong>{dateLabel(invoice.issueDate)}</strong></div><div><small>Due date</small><strong>{dateLabel(invoice.dueDate)}</strong></div></div><div className="paper-title"><p className="desk-kicker">{invoice.title || 'Professional services'}</p><p>Thank you for your business. Please find the details of your invoice below.</p></div><table className="paper-table"><thead><tr><th>Item</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>{invoice.items.map((item, index) => <tr key={index}><td><strong>{item.name}</strong>{item.description && <small>{item.description}</small>}</td><td>{item.quantity}</td><td>{money(item.unitPrice, invoice.currency)}</td><td>{money(item.quantity * item.unitPrice, invoice.currency)}</td></tr>)}</tbody></table><div className="paper-bottom"><div><small>Payment terms</small><p>Payment is due by {dateLabel(invoice.dueDate)}.</p></div><div className="paper-totals"><span>Subtotal <strong>{money(invoice.items.reduce((s, i) => s + i.quantity * i.unitPrice, 0), invoice.currency)}</strong></span>{invoice.discount > 0 && <span>Discount <strong>−{money(invoice.discount, invoice.currency)}</strong></span>}{invoice.tax > 0 && <span>Tax <strong>{money(invoice.tax, invoice.currency)}</strong></span>}<span className="grand-total">Total due <strong>{money(total, invoice.currency)}</strong></span>{invoice.paid > 0 && <span>Paid to date <strong>{money(invoice.paid, invoice.currency)}</strong></span>}</div></div><div className="paper-pay"><div><small>Outstanding balance</small><strong>{money(Math.max(0, total - invoice.paid), invoice.currency)}</strong></div>{status !== 'Paid' && status !== 'Cancelled' && <button className="desk-primary" onClick={() => alert('Payment provider configuration is required before checkout can be enabled.')}>Pay invoice <Arrow /></button>}{status === 'Paid' && <span className="paid-note">✓ Payment complete</span>}</div></main><footer className="public-footer">VANTORCO / INTELLIGENT BUSINESS SYSTEMS <span>Questions? bigvik.dev@gmail.com</span></footer></div> }
+
+async function startBachsCheckout(tokenValue: string) {
+  try {
+    const result = await deskApi('/api/payments/checkout', { method: 'POST', body: JSON.stringify({ token: tokenValue }) })
+    if (!result.checkout_url) throw new Error('Bachs did not return a checkout URL.')
+    window.location.assign(result.checkout_url)
+  } catch (error) {
+    alert(error instanceof Error ? error.message : 'Payment could not be started.')
+  }
+}
 
 function Settings() {
   const [health, setHealth] = useState<{ database?: string; bachs?: string } | null>(null)
