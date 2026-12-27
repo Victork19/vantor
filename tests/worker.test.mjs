@@ -766,7 +766,7 @@ test("mcp catalog gate: no evidence refuses, snapshot mismatch refuses, create u
   // Seeded catalog lists with the provider-cost comparison.
   let r = await tool("catalog_list", {});
   assert.equal(r.ok, true);
-  assert.equal(r.count, 6);
+  assert.equal(r.count, 5);
   assert.match(r.offers.find((o) => o.slug === "fee-collection").alternative, /10 to 25 percent/);
   // Self-asserted approval is dead: no signed token, nothing created.
   r = await tool("catalog_create", { slug: "test-outcome", offer, approval_evidence: evidence });
@@ -971,7 +971,7 @@ test("adversarial: deleted catalog never resurrects; desk save keeps alternative
   const { env, db } = makeEnv();
   const cookie = await adminCookie(env);
   let r = await call(env, "/api/outcomes/offers", { headers: { "cf-ipcountry": "NG" } });
-  assert.equal(r.json.offers.length, 6);
+  assert.equal(r.json.offers.length, 5);
   db.prepare("UPDATE outcome_catalog SET active = 0").run();
   r = await call(env, "/api/outcomes/offers", { headers: { "cf-ipcountry": "NG" } });
   assert.equal(r.json.offers.length, 0, "archived catalog must stay empty, no hardcoded resurrection");
