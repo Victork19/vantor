@@ -265,7 +265,7 @@ function AgentsView({ agents, error, onRefresh }: { agents: Agent[]; error: stri
       <div><span>Connected</span><strong>{live}</strong><small>{idle} idle, {agents.length - live - idle} offline</small></div>
       <div><span>Batches prepared</span><strong>{agents.reduce((sum, agent) => sum + (agent.batchesPrepared || 0), 0)}</strong><small>across all agents</small></div>
       <div><span>Proof uploaded</span><strong>{agents.reduce((sum, agent) => sum + (agent.proofsUploaded || 0), 0)}</strong><small>across all agents</small></div>
-      <div><span>Tokens spent</span><strong>{agents.reduce((sum, agent) => sum + (agent.tokensSpent || 0), 0).toLocaleString('en-NG')}</strong><small>reported by agents, never estimated</small></div>
+      <div><span>Tokens spent</span><strong>{agents.reduce((sum, agent) => sum + (agent.tokensSpent || 0), 0).toLocaleString('en-NG')}</strong><small>per-task estimates from agents</small></div>
     </section>
     {error && <div className="desk-alert inline" role="alert">{error}<button onClick={() => void onRefresh()}>Retry</button></div>}
     {error ? <section className="desk-panel"><div className="desk-empty"><h4>Agent registry unavailable.</h4><p>This is a Worker or database issue, not an empty agent network.</p></div></section>
@@ -276,7 +276,7 @@ function AgentsView({ agents, error, onRefresh }: { agents: Agent[]; error: stri
         <p>{agent.currentBatchStatus === 'proof_ready' ? `Last completed: ${agent.currentBatchTitle || 'proof uploaded'}` : agent.currentBatchStatus ? agent.currentBatchStatus.replaceAll('_', ' ') : agent.lastMethod ? `Last call: ${agent.lastMethod}` : 'No call recorded yet'}{agent.currentOrderId ? ` · Order ${agent.currentOrderId}` : ''}</p>
         {agent.lastError && <p className="agent-error">Last error: {agent.lastError}</p>}
       </div>
-      <div className="agent-tokens"><span>Tokens spent</span><strong>{(agent.tokensSpent ?? 0).toLocaleString('en-NG')}</strong><small>{agent.tokensReportedAt ? `${(agent.inputTokens ?? 0).toLocaleString('en-NG')} in · ${(agent.outputTokens ?? 0).toLocaleString('en-NG')} out · reported ${new Date(agent.tokensReportedAt).toLocaleString('en-GB')}` : 'Not reported yet. Agent reports cumulative tokens on heartbeat.'}</small></div>
+      <div className="agent-tokens"><span>Tokens spent</span><strong>{(agent.tokensSpent ?? 0).toLocaleString('en-NG')}</strong><small>{agent.tokensReportedAt ? `${(agent.inputTokens ?? 0).toLocaleString('en-NG')} in · ${(agent.outputTokens ?? 0).toLocaleString('en-NG')} out · reported ${new Date(agent.tokensReportedAt).toLocaleString('en-GB')}` : 'Per-task estimate reported on heartbeat after each completed task.'}</small></div>
       <div className="agent-counters">
         <div><strong>{agent.batchesPrepared ?? 0}</strong><span>Batches</span></div>
         <div><strong>{agent.proofsUploaded ?? 0}</strong><span>Proof</span></div>
