@@ -15,7 +15,7 @@ type Agent = { id: string; name: string; version?: string; status: string; prese
 type PreparedBatch = { title?: string; summary?: string; count?: number | null }
 type ProofItem = { title: string; detail?: string; link?: string; uploadedAt?: string }
 type BatchRecord = { id: string; seq: number; title: string; summary?: string; count?: number | null; status: string; agentName?: string; preparedAt?: string; proofAt?: string | null }
-type OutcomeEntry = { id: string; offerName: string; business: string; name: string; email: string; status: string; statusLabel: string; pilotDisplay: string; depositDisplay: string; createdAt: string; updatedAt?: string; operatorNote?: string; preparedBatch?: PreparedBatch | null; proof?: ProofItem[]; batches?: BatchRecord[]; currentBatch?: BatchRecord | null }
+type OutcomeEntry = { id: string; offerName: string; business: string; name: string; email: string; status: string; statusLabel: string; pilotDisplay: string; depositDisplay: string; createdAt: string; updatedAt?: string; operatorNote?: string; preparedBatch?: PreparedBatch | null; proof?: ProofItem[]; batches?: BatchRecord[]; currentBatch?: BatchRecord | null; assignment?: { agentName: string; claimedAt?: string | null } | null }
 type CatalogOffer = { slug: string; rank: number; name: string; outcome: string; pain?: string; scope?: string; pilotNgn: number; depositNgn: number; pilotUsd: number; active: boolean; bundle?: boolean; subNote?: string }
 
 const STORAGE_KEY = 'vantor-desk-invoices-v1'
