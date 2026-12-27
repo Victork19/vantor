@@ -95,3 +95,11 @@ section[id] { scroll-margin-top: 84px; }
   .work-list { margin-top: 44px; }
   .client-heading { margin-bottom: 44px; }
 }
+
+/* Original logo restored (Victor, 27 Dec 2026): three skewed slashes,
+   descending heights, one colour. Not network bars. Source: commit 9481035. */
+.mark{align-items:center}
+.mark i{transform:skew(-25deg);border-radius:0;background:currentColor}
+.mark i:nth-child(1){height:20px}
+.mark i:nth-child(2){height:15px}
+.mark i:nth-child(3){height:10px;background:currentColor;box-shadow:none}

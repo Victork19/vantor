@@ -428,3 +428,12 @@
 .agent-disconnect.quiet:hover{background:#f7e8e2}
 .agent-disconnect:disabled{opacity:.55;cursor:wait}
 .agent-dot.disconnected{background:#9c4633;box-shadow:none}
+
+/* Original logo restored (Victor, 27 Dec 2026): three skewed slashes,
+   descending heights, one colour. Not network bars. Source: commit 9481035. */
+.mark{align-items:center}
+.mark i{transform:skew(-25deg);border-radius:0;background:currentColor}
+.mark i:nth-child(1){height:20px}
+.mark i:nth-child(2){height:15px}
+.mark i:nth-child(3){height:10px;background:currentColor;box-shadow:none}
+.desk-brand .mark{align-items:center;padding-bottom:0}

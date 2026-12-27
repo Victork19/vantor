@@ -264,47 +264,99 @@ function SignatureDemo() {
   </section>
 }
 
+const RELIEF: Record<string, { pain: string; relief: string }> = {
+  admissions: { pain: 'Parents enquire. Nobody follows up. The seat goes to the school that replied.', relief: 'Every enquiry followed up, replies triaged, tours booked. You approve each batch.' },
+  'fee-collection': { pain: 'Term starts, fees unpaid, staff chasing screenshots.', relief: 'Reminders sent in approved batches, payments matched to evidence, receipts drafted.' },
+  'delivery-recovery': { pain: 'Failed deliveries, angry calls, returns piling up.', relief: 'Customers updated before they call. Failures recovered the same week.' },
+  'document-chase': { pain: 'Month-end blocked. Clients ignore document requests.', relief: 'Documents chased in before deadline, with a still-missing list you can see.' },
+  'dead-list-revival': { pain: 'You paid for these enquiries. They went cold.', relief: 'The list worked again, replies triaged, calls back on your calendar.' },
+}
+
+function Accordion({ title, children, open = false }: { title: string; children: React.ReactNode; open?: boolean }) {
+  return <details className="acc" open={open}><summary><span>{title}</span><i aria-hidden="true" /></summary><div className="acc-body">{children}</div></details>
+}
+
+function OfferAccordions({ offer }: { offer: Offer }) {
+  return <div className="acc-stack">
+    {offer.alternative && <Accordion title="What the alternative costs"><p>{offer.alternative}</p></Accordion>}
+    <Accordion title="What we do"><ul>{offer.included.map((item) => <li key={item}>{item}</li>)}</ul></Accordion>
+    <Accordion title="Your proof pack"><ul>{offer.proof.map((item) => <li key={item}>{item}</li>)}</ul><p>Your list stays yours. Your proof is yours to keep and inspect.</p></Accordion>
+    <Accordion title="What we never do"><ul className="negative">{offer.notIncluded.map((item) => <li key={item}>{item}</li>)}</ul></Accordion>
+    <Accordion title="What you supply"><p>{offer.youSupply}</p></Accordion>
+  </div>
+}
+
+function FlagshipCard({ offer, onNavigate, flagship = false }: { offer: Offer; onNavigate: (hash: string) => void; flagship?: boolean }) {
+  const r = RELIEF[offer.slug] || { pain: offer.pain, relief: offer.outcome }
+  return <article className={`flag-card ${flagship ? 'is-flagship' : ''}`}>
+    <div className="flag-top"><span className="flag-tag">{flagship ? 'Flagship · For schools' : 'For schools'}</span><span className="flag-scope">{offer.scope}</span></div>
+    <h3>{offer.name.replace(' Pilot', '')}</h3>
+    <p className="flag-pain">{r.pain}</p>
+    <p className="flag-relief">{r.relief}</p>
+    <div className="flag-price"><div><span>Pilot</span><strong>{offer.pilotDisplay}</strong></div><div><span>Deposit to start</span><b>{offer.depositDisplay}</b></div><div><span>Balance</span><b>On proof</b></div></div>
+    <div className="flag-actions">
+      <a className="button button-dark" href={`#/start/${offer.slug}`} onClick={() => onNavigate(`#/start/${offer.slug}`)}>Start this pilot</a>
+      <a className="outcome-text-link" href="https://wa.me/2347041146044?text=Hello%20VantorCo%2C%20the%20manual%20work%20stuck%20on%20my%20desk%20is%3A%20" target="_blank" rel="noreferrer">Talk on WhatsApp</a>
+    </div>
+    <OfferAccordions offer={offer} />
+  </article>
+}
+
 function CatalogPage({ offers, bundle, onNavigate }: { offers: Offer[]; bundle: typeof BUNDLE; onNavigate: (hash: string) => void }) {
+  const flagship = offers.find((o) => o.slug === 'admissions') || offers[0]
+  const schoolSecond = offers.find((o) => o.slug === 'fee-collection')
+  const rest = offers.filter((o) => o.slug !== flagship?.slug && o.slug !== schoolSecond?.slug)
   return <main className="catalog-page">
     <section className="catalog-hero">
       <div className="hero-orb hero-orb-a" aria-hidden="true" />
       <div className="hero-grid" aria-hidden="true" />
       <div className="catalog-hero-copy">
-        <h1><span className="hero-line"><span>The outcomes.</span></span></h1>
-        <p className="outcome-lede">Every pilot is a bounded piece of work with a fixed price, your approval on every batch, and proof you can inspect. Deposit to start, balance on proof.</p>
+        <h1><span className="hero-line"><span>One flagship.</span></span><span className="hero-line"><span><em>Schools first.</em></span></span></h1>
+        <p className="outcome-lede">VantorCo is an outcome-delivery company, not a marketplace of everything. We start where the pain is clearest: school admissions. Fixed price, your approval on every batch, proof you own.</p>
       </div>
     </section>
-    <section className="outcome-catalog" id="outcomes"><div className="outcome-section-head scroll-reveal"><div><h2>Pick the problem<br /><em>to remove.</em></h2></div><p>Each pilot is a bounded piece of work with a fixed price, your approval on every batch, and proof you can inspect.</p></div><div className="outcome-grid">{offers.map((offer, index) => <a className={`outcome-card ${index === 0 ? 'priority' : ''}`} href={`#/outcome/${offer.slug}`} onClick={() => onNavigate(`#/outcome/${offer.slug}`)} key={offer.slug}><span className="outcome-card-index">0{offer.rank}</span><h3>{offer.name.replace(' Pilot', '')}</h3><p className="outcome-card-result">{offer.outcome}</p><p className="outcome-card-pain"><span>What it is costing</span>{offer.pain}</p>{offer.alternative && <p className="outcome-card-alt"><span>What the alternative costs</span>{offer.alternative}</p>}<div className="outcome-card-meta"><span>{offer.scope}</span><strong>{offer.pilotDisplay}</strong></div><span className="outcome-card-cta">View this pilot</span></a>)}<a className="outcome-card bundle" href="#/start/school-bundle" onClick={() => onNavigate('#/start/school-bundle')}><span className="outcome-card-index">FOR SCHOOLS</span><h3>{bundle.name}</h3><p className="outcome-card-result">{bundle.outcome}</p><div className="outcome-card-meta"><span>{bundle.subNote}</span><strong>{bundle.pilotDisplay}</strong></div><span className="outcome-card-cta">View school bundle</span></a></div></section>
+    <section className="outcome-catalog" id="outcomes">
+      <div className="flag-grid">
+        {flagship && <FlagshipCard offer={flagship} onNavigate={onNavigate} flagship />}
+        {schoolSecond && <FlagshipCard offer={schoolSecond} onNavigate={onNavigate} />}
+      </div>
+      <a className="bundle-strip" href="#/start/school-bundle" onClick={() => onNavigate('#/start/school-bundle')}>
+        <span className="flag-tag">School bundle</span>
+        <strong>Admissions plus fee collection, together.</strong>
+        <span className="bundle-price">{bundle.pilotDisplay} pilot · {bundle.depositDisplay} deposit</span>
+        <span className="outcome-card-cta">Start the bundle</span>
+      </a>
+      <div className="also-head"><h2>Also available</h2><p>Same approval gate. Same proof. Open only what you need.</p></div>
+      <div className="also-list">
+        {rest.map((offer) => { const r = RELIEF[offer.slug] || { pain: offer.pain, relief: offer.outcome }; return <details className="acc also-acc" key={offer.slug}>
+          <summary><span className="also-name">{offer.name.replace(' Pilot', '')}</span><span className="also-pain">{r.pain}</span><span className="also-price">{offer.pilotDisplay}</span><i aria-hidden="true" /></summary>
+          <div className="acc-body also-body">
+            <p className="flag-relief">{r.relief}</p>
+            <div className="flag-price"><div><span>Pilot</span><strong>{offer.pilotDisplay}</strong></div><div><span>Deposit to start</span><b>{offer.depositDisplay}</b></div><div><span>Scope</span><b>{offer.scope}</b></div></div>
+            <div className="flag-actions"><a className="button button-dark" href={`#/start/${offer.slug}`} onClick={() => onNavigate(`#/start/${offer.slug}`)}>Start this pilot</a></div>
+            <OfferAccordions offer={offer} />
+          </div>
+        </details> })}
+      </div>
+    </section>
     <section className="outcome-how" id="how">
       <div className="outcome-how-head scroll-reveal">
-
         <h2>Work moves in a loop.<br /><em>You stay in control.</em></h2>
-        <p>VantorCo takes the repetitive operational work and puts a visible approval point in the middle of it.</p>
+        <p>You buy the outcome from VantorCo. We are accountable for the work, whoever or whatever executes it. Your list and your proof stay yours.</p>
       </div>
       <div className="outcome-steps"><div className="how-progress" aria-hidden="true"><i /></div>
-        <article className="outcome-step">
-          <span className="stage-number">01</span>
-          <h3>Hand over the list.</h3>
-          <p>You bring the enquiry list, debtor list, delivery sheet, missing-document list, or dead leads you already hold.</p>
-        </article>
-        <article className="outcome-step">
-          <span className="stage-number">02</span>
-          <h3>Approve the batch.</h3>
-          <p>We prepare the work. You see what will happen, to whom, and how. Nothing sends in your name until you approve it.</p>
-        </article>
-        <article className="outcome-step">
-          <span className="stage-number">03</span>
-          <h3>Receive the proof.</h3>
-          <p>Sent, replied, booked, matched. The dashboard becomes a record of movement, not a promise made in advance.</p>
-        </article>
+        <article className="outcome-step"><span className="stage-number">01</span><h3>Hand over the list.</h3><p>The enquiries or debtors you already hold.</p></article>
+        <article className="outcome-step"><span className="stage-number">02</span><h3>Approve the batch.</h3><p>Nothing sends in your name until you approve it.</p></article>
+        <article className="outcome-step"><span className="stage-number">03</span><h3>Receive the proof.</h3><p>Sent, replied, booked, matched. Yours to inspect and keep.</p></article>
       </div>
     </section>
-    <section className="outcome-guardrail"><div className="guardrail-giant" aria-hidden="true">PROOF</div><div className="scroll-reveal"><h2>No guarantees.<br /><em>Just visible work.</em></h2></div><p>No enrolment, collection, recovery, close, or sale is guaranteed. What is guaranteed is a properly worked list, your approval on every batch, and proof you can check. Lists must be ones you lawfully hold.</p></section>
+    <section className="outcome-guardrail"><div className="guardrail-giant" aria-hidden="true">PROOF</div><div className="scroll-reveal"><h2>No guarantees.<br /><em>Just visible work.</em></h2></div><p>No enrolment or collection is guaranteed. What is guaranteed is a properly worked list, your approval on every batch, and proof you own. Lists must be ones you lawfully hold.</p></section>
   </main>
 }
 
 function DetailPage({ offer, bundle, currencyNote, onNavigate }: { offer: Offer; bundle: typeof BUNDLE; currencyNote: string; onNavigate: (hash: string) => void }) {
-  return <main className="outcome-page"><div className="outcome-page-inner"><a className="outcome-back" href="#outcomes" onClick={() => onNavigate('#outcomes')}>All outcomes</a><div className="outcome-detail-head"><h1>{offer.name.replace(' Pilot', '')}.<br /><em>{offer.outcome}</em></h1><p>{offer.scope} · For {offer.buyer.toLowerCase()}.</p></div><div className="outcome-detail-grid"><div className="outcome-detail-copy"><DetailBlock title="The friction"><p>{offer.pain}</p></DetailBlock>{offer.alternative && <DetailBlock title="What the alternative costs"><p>{offer.alternative}</p></DetailBlock>}<DetailBlock title="What we do"><ul>{offer.included.map((item) => <li key={item}>{item}</li>)}</ul></DetailBlock><DetailBlock title="What we never do"><ul className="negative">{offer.notIncluded.map((item) => <li key={item}>{item}</li>)}</ul></DetailBlock><DetailBlock title="The proof pack"><ul>{offer.proof.map((item) => <li key={item}>{item}</li>)}</ul></DetailBlock><DetailBlock title="What you supply"><p>{offer.youSupply}</p></DetailBlock>{offer.bundle && <DetailBlock title="School bundle"><p>Admissions plus fee collection together are {bundle.pilotDisplay}, with a {bundle.depositDisplay} deposit, then {bundle.subDisplay} {bundle.subNote}.</p></DetailBlock>}</div><aside className="outcome-buybox"><span className="buybox-label">Pilot price</span><strong>{offer.pilotDisplay}</strong><div><span>Deposit to start</span><b>{offer.depositDisplay}</b></div><div><span>Balance</span><b>On proof pack delivery</b></div><div><span>After the pilot</span><b>{offer.subDisplay}</b></div><a className="button button-dark" href={`#/start/${offer.slug}`} onClick={() => onNavigate(`#/start/${offer.slug}`)}>Start this pilot</a><p>{currencyNote} You approve every batch before anything sends in your name.</p></aside></div></div></main>
+  const r = RELIEF[offer.slug] || { pain: offer.pain, relief: offer.outcome }
+  return <main className="outcome-page"><div className="outcome-page-inner"><a className="outcome-back" href="#outcomes" onClick={() => onNavigate('#outcomes')}>All outcomes</a><div className="outcome-detail-head"><h1>{offer.name.replace(' Pilot', '')}.</h1><p className="flag-pain">{r.pain}</p><p className="flag-relief">{r.relief}</p><p>{offer.scope} · For {offer.buyer.toLowerCase()}.</p></div><div className="outcome-detail-grid"><div className="outcome-detail-copy"><OfferAccordions offer={offer} />{offer.bundle && <Accordion title="School bundle"><p>Admissions plus fee collection together are {bundle.pilotDisplay}, with a {bundle.depositDisplay} deposit, then {bundle.subDisplay} {bundle.subNote}.</p></Accordion>}</div><aside className="outcome-buybox"><span className="buybox-label">Pilot price</span><strong>{offer.pilotDisplay}</strong><div><span>Deposit to start</span><b>{offer.depositDisplay}</b></div><div><span>Balance</span><b>On proof pack delivery</b></div><div><span>After the pilot</span><b>{offer.subDisplay}</b></div><a className="button button-dark" href={`#/start/${offer.slug}`} onClick={() => onNavigate(`#/start/${offer.slug}`)}>Start this pilot</a><p>{currencyNote} You approve every batch before anything sends in your name. Your list and proof stay yours.</p></aside></div></div></main>
 }
 
 function DetailBlock({ title, children }: { title: string; children: React.ReactNode }) { return <section className="detail-block"><h3 className="detail-title">{title}</h3>{children}</section> }
