@@ -153,7 +153,7 @@ export default {
     if (url.pathname === '/api/invoices' && request.method === 'POST') { const error = await adminOnly(request, env); return error || createInvoice(request, env) }
     if (url.pathname.match(/^\/api\/invoices\/[^/]+\/public-link$/) && request.method === 'POST') return publicLink(request, env, url.pathname.split('/')[3])
     if (url.pathname.match(/^\/api\/invoices\/[^/]+\/issue$/) && request.method === 'POST') { const error = await adminOnly(request, env); if (error) return error; const invoiceId = url.pathname.split('/')[3]; await env.DB.prepare("UPDATE invoices SET status = 'Issued', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Draft'").bind(invoiceId).run(); return json({ ok: true }, 200, cors) }
-    if (url.pathname === '/mcp' || url.pathname.startsWith('/api/outcomes/')) return handleOutcomes(request, env, url, cors)
+    if (url.pathname === '/mcp' || url.pathname.startsWith('/api/outcomes/') || url.pathname === '/api/agents') return handleOutcomes(request, env, url, cors, Boolean(await sessionFor(request, env)))
     if (url.pathname.startsWith('/api/')) { const error = await adminOnly(request, env); return error || json({ error: 'API route not found' }, 404, cors) }
     if (!env.ASSETS) return new Response('Static Assets binding is missing for this Worker environment.', { status: 503, headers: { 'Cache-Control': 'no-store' } })
     return env.ASSETS.fetch(request)

@@ -105,10 +105,26 @@ function timingSafeEqual(a, b) {
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
-function operatorAuth(request, env) {
+function operatorAuth(request, env, controlRoomAdmin = false) {
+  if (controlRoomAdmin) return true;
   if (!env.OPERATOR_KEY) return "unconfigured";
   const given = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || request.headers.get("x-operator-key") || "";
   return timingSafeEqual(given, env.OPERATOR_KEY) ? true : false;
+}
+
+async function recordMcpAgent(env, request, message) {
+  if (!env.DB || !message) return;
+  const client = message.params && message.params.clientInfo;
+  const name = String(client?.name || request.headers.get('x-agent-name') || 'MCP agent').slice(0, 120);
+  const version = String(client?.version || request.headers.get('x-agent-version') || '').slice(0, 80);
+  const fingerprint = await sha256Hex(`${name}|${version}|${request.headers.get('user-agent') || ''}`);
+  const id = `agent_${fingerprint.slice(0, 20)}`;
+  const action = message.method === 'tools/call' ? String(message.params?.name || 'tools/call').slice(0, 120) : message.method;
+  await env.DB.prepare(`INSERT INTO mcp_agents (id, name, version, status, current_action, user_agent)
+    VALUES (?, ?, ?, 'connected', ?, ?)
+    ON CONFLICT(id) DO UPDATE SET name = excluded.name, version = excluded.version,
+    status = 'connected', current_action = excluded.current_action, user_agent = excluded.user_agent,
+    last_seen_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP`).bind(id, name, version || null, action, request.headers.get('user-agent') || null).run();
 }
 
 async function getOrder(env, id) {
@@ -285,6 +301,7 @@ async function handleMcp(request, env, cors) {
   try { body = await request.json(); } catch { return json(rpcError(null, -32700, "Parse error."), 400, cors); }
   const handleOne = async (msg) => {
     if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return rpcError(msg && msg.id, -32600, "Invalid request.");
+    await recordMcpAgent(env, request, msg).catch(() => undefined);
     if (msg.method.startsWith("notifications/")) return null;
     const id = msg.id ?? null;
     if (msg.method === "initialize") {
@@ -311,7 +328,7 @@ async function handleMcp(request, env, cors) {
   return single ? json(single, 200, cors) : new Response(null, { status: 202, headers: cors });
 }
 
-export async function handleOutcomes(request, env, url, cors) {
+export async function handleOutcomes(request, env, url, cors, controlRoomAdmin = false) {
   const path = url.pathname;
   const origin = env.FRONTEND_ORIGIN || url.origin;
   try {
@@ -422,8 +439,17 @@ export async function handleOutcomes(request, env, url, cors) {
       return json({ ok: true, entry: shapeOrder(fresh, await proofFor(env, row.id), false) }, 200, cors);
     }
 
+    if (path === "/api/agents" && request.method === "GET") {
+      const auth = operatorAuth(request, env, controlRoomAdmin);
+      if (auth === "unconfigured") return json({ ok: false, error: "Operator access is not configured yet." }, 503, cors);
+      if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
+      if (!env.DB) return json({ ok: false, error: "Database binding is missing." }, 503, cors);
+      const rows = await env.DB.prepare("SELECT id, name, version, status, current_action AS currentAction, last_error AS lastError, last_seen_at AS lastSeenAt, first_seen_at AS firstSeenAt FROM mcp_agents ORDER BY last_seen_at DESC").all();
+      return json({ ok: true, agents: rows.results || [] }, 200, cors);
+    }
+
     if (path === "/api/outcomes/operator/queue" && request.method === "GET") {
-      const auth = operatorAuth(request, env);
+      const auth = operatorAuth(request, env, controlRoomAdmin);
       if (auth === "unconfigured") return json({ ok: false, error: "Operator dashboard is not configured yet. Set the OPERATOR_KEY secret." }, 503, cors);
       if (!auth) return json({ ok: false, error: "Wrong operator key." }, 401, cors);
       const status = url.searchParams.get("status") || "";
@@ -436,7 +462,7 @@ export async function handleOutcomes(request, env, url, cors) {
     }
 
     if (path === "/api/outcomes/operator/update" && request.method === "POST") {
-      const auth = operatorAuth(request, env);
+      const auth = operatorAuth(request, env, controlRoomAdmin);
       if (auth === "unconfigured") return json({ ok: false, error: "Operator dashboard is not configured yet. Set the OPERATOR_KEY secret first." }, 503, cors);
       if (!auth) return json({ ok: false, error: "Wrong operator key." }, 401, cors);
       const body = await request.json().catch(() => ({}));

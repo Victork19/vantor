@@ -43,6 +43,14 @@ Approval gate is enforced in `worker/outcomes.js` shared by dashboard and
 MCP: no delivery or proof before buyer approval, no re-prepare after buyer
 decision, no work before verified deposit.
 
+## Unified Control Room
+
+Desk and Outcomes share one authenticated workspace at `/desk`. The sidebar
+contains invoices, the Outcomes queue, connected MCP agents, and settings.
+MCP agents register on `initialize` and appear in the Agents view with their
+last-seen time and current tool. The agent registry is stored in D1 by
+`migrations/0006_control_room_agents.sql`.
+
 ## MCP tools
 
 `list_outcomes`, `queue_list`, `queue_get`, `prepare_batch`, `upload_proof`,

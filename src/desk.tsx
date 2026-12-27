@@ -1,5 +1,6 @@
 import { Component, useEffect, useMemo, useState, type ErrorInfo, type FormEvent, type ReactNode } from 'react'
 import './desk.css'
+import './control-room.css'
 
 type InvoiceStatus = 'Draft' | 'Issued' | 'Partially Paid' | 'Paid' | 'Overdue' | 'Cancelled'
 type LineItem = { name: string; description: string; quantity: number; unitPrice: number }
@@ -8,6 +9,9 @@ type Invoice = {
   issueDate: string; dueDate: string; currency: string; items: LineItem[]; discount: number; tax: number
   charges: number; paid: number; status: InvoiceStatus; token: string; createdAt: string
 }
+type DeskView = 'overview' | 'invoices' | 'outcomes' | 'agents' | 'settings'
+type Agent = { id: string; name: string; version?: string; status: string; currentAction?: string; lastError?: string; lastSeenAt: string; firstSeenAt: string }
+type OutcomeEntry = { id: string; offerName: string; business: string; name: string; email: string; status: string; statusLabel: string; pilotDisplay: string; depositDisplay: string; createdAt: string; operatorNote?: string }
 
 const STORAGE_KEY = 'vantor-desk-invoices-v1'
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
@@ -75,14 +79,20 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
 function DeskApp() {
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const [authenticated, setAuthenticated] = useState<boolean | null>(null)
-  const [view, setView] = useState<'overview' | 'invoices' | 'settings'>('overview')
+  const [view, setView] = useState<DeskView>('overview')
   const [showCreate, setShowCreate] = useState(false)
   const [notice, setNotice] = useState('')
   const [loadError, setLoadError] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'All' | InvoiceStatus>('All')
+  const [agents, setAgents] = useState<Agent[]>([])
+  const [outcomes, setOutcomes] = useState<OutcomeEntry[]>([])
   const loadInvoices = () => deskApi('/api/invoices').then((rows) => { if (!Array.isArray(rows)) throw new Error('The Worker returned an invalid invoice response.') ; setInvoices(rows.map(fromApiInvoice)); setLoadError('') }).catch((error: Error) => setLoadError(error.message || 'Invoices could not be loaded.'))
-  useEffect(() => { deskApi('/api/auth/me').then((result) => { setAuthenticated(Boolean(result.authenticated)); if (result.authenticated) loadInvoices() }).catch(() => setAuthenticated(false)) }, [])
+  const loadControlRoom = () => Promise.all([
+    deskApi('/api/agents').then((payload) => setAgents(Array.isArray(payload.agents) ? payload.agents : [])).catch(() => setAgents([])),
+    deskApi('/api/outcomes/operator/queue').then((payload) => setOutcomes(Array.isArray(payload.entries) ? payload.entries : [])).catch(() => setOutcomes([])),
+  ])
+  useEffect(() => { deskApi('/api/auth/me').then((result) => { setAuthenticated(Boolean(result.authenticated)); if (result.authenticated) { loadInvoices(); void loadControlRoom() } }).catch(() => setAuthenticated(false)) }, [])
   const totals = useMemo(() => invoices.reduce((acc, invoice) => { const total = totalOf(invoice); const status = statusFor(invoice); acc.value += total; acc.received += invoice.paid; if (status === 'Paid') acc.paid += 1; if (status === 'Overdue') acc.overdue += 1; return acc }, { value: 0, received: 0, paid: 0, overdue: 0 }), [invoices])
   if (authenticated === null) return <div className="desk-loading">Checking secure workspace…</div>
   if (!authenticated) return <LoginScreen onLogin={() => { setAuthenticated(true); loadInvoices() }} />
@@ -96,14 +106,21 @@ function DeskApp() {
   const ensureToken = async (invoice: Invoice) => { if (invoice.token) return invoice.token; const result = await deskApi(`/api/invoices/${invoice.id}/public-link`, { method: 'POST' }); setInvoices((current) => current.map((item) => item.id === invoice.id ? { ...item, token: result.token } : item)); return result.token }
   const copyLink = async (invoice: Invoice) => { try { if (!navigator.clipboard) throw new Error('Clipboard unavailable'); const invoiceToken = await ensureToken(invoice); await navigator.clipboard.writeText(`${window.location.origin}/invoice/${invoiceToken}`); setNotice('Public invoice link copied') } catch { setNotice('Copy failed — use the View link to copy it manually') } window.setTimeout(() => setNotice(''), 2400) }
   const openInvoice = async (invoice: Invoice) => { try { const invoiceToken = await ensureToken(invoice); window.location.href = `/invoice/${invoiceToken}` } catch { setNotice('Invoice link could not be generated') } }
+  const viewTitle = view === 'overview' ? 'Good morning, Victor.' : view === 'invoices' ? 'Invoices' : view === 'outcomes' ? 'Outcomes queue' : view === 'agents' ? 'Connected agents' : 'Settings'
+  const viewKicker = view === 'overview' ? 'Control room overview' : view === 'invoices' ? 'Invoice register' : view === 'outcomes' ? 'Operational delivery' : view === 'agents' ? 'MCP agent network' : 'Workspace configuration'
   return <div className="desk-shell">
     <aside className="desk-sidebar">
-      <a className="desk-brand" href="/"><Mark /><span>VANTORCO<br /><small>DESK</small></span></a>
+      <a className="desk-brand" href="/"><Mark /><span>VANTORCO<br /><small>CONTROL ROOM</small></span></a>
       <div className="desk-nav-label">Workspace</div>
       <nav className="desk-nav" aria-label="Desk navigation">
         <button className={view === 'overview' ? 'active' : ''} onClick={() => setView('overview')}><span>◫</span>Overview</button>
         <button className={view === 'invoices' ? 'active' : ''} onClick={() => setView('invoices')}><span>▤</span>Invoices <b>{invoices.length}</b></button>
         <button className={view === 'settings' ? 'active' : ''} onClick={() => setView('settings')}><span>⚙</span>Settings</button>
+      </nav>
+      <div className="desk-nav-label desk-module-label">Operations</div>
+      <nav className="desk-nav desk-module-nav" aria-label="Operations navigation">
+        <button className={view === 'outcomes' ? 'active' : ''} onClick={() => setView('outcomes')}><span>↗</span>Outcomes <b>{outcomes.length}</b></button>
+        <button className={view === 'agents' ? 'active' : ''} onClick={() => setView('agents')}><span>◇</span>Agents <b>{agents.length}</b></button>
       </nav>
       <div className="desk-side-bottom"><div className="desk-admin"><span>VK</span><div><strong>Vantor Admin</strong><small>Administrator</small></div><button aria-label="Account menu">···</button></div><a href="/">← Back to website</a></div>
     </aside>
@@ -125,6 +142,15 @@ function Overview({ invoices, totals, onOpen, onCreate }: { invoices: Invoice[];
     <section className="metric-grid" aria-label="Invoice totals"><Metric label="Total invoiced" value={money(totals.value)} note={`${invoices.length} invoice${invoices.length === 1 ? '' : 's'} issued`} /><Metric label="Received" value={money(totals.received)} tone="green" note={totals.paid ? `${totals.paid} paid in full` : 'No completed payments'} /><Metric label="Outstanding" value={money(outstanding)} tone="yellow" note={totals.overdue ? `${totals.overdue} overdue` : 'Nothing overdue'} /><Metric label="Paid invoices" value={String(totals.paid).padStart(2, '0')} note="Across all invoices" /></section>
     <section className="desk-panel"><div className="desk-panel-head"><div><p className="desk-kicker">Latest movement</p><h3>Recent invoices</h3></div><button className="desk-text-button" onClick={onOpen}>View all invoices <Arrow /></button></div>{invoices.length ? <InvoiceTable invoices={invoices.slice(0, 5)} compact /> : <EmptyInvoices onCreate={onCreate} />}</section>
   </div>
+}
+
+function OutcomesQueue({ entries, onRefresh }: { entries: OutcomeEntry[]; onRefresh: () => Promise<unknown> }) {
+  return <div className="desk-content"><section className="control-intro"><div><p className="desk-kicker">Operational delivery</p><h2>Work that is<br /><em>moving.</em></h2><p>Every pilot, approval batch, and buyer-visible state in one queue. MCP agents and the human operator work against the same record.</p></div><button className="desk-secondary" onClick={() => void onRefresh()}>Refresh queue</button></section><section className="desk-panel"><div className="desk-panel-head"><div><p className="desk-kicker">{entries.length} active records</p><h3>Outcome queue</h3></div><span className="desk-table-note">Approval gate enforced</span></div>{entries.length ? <div className="outcome-queue-list">{entries.map((entry) => <article className="outcome-queue-row" key={entry.id}><div className="outcome-queue-main"><span className="status status-issued">{entry.statusLabel}</span><h4>{entry.offerName}</h4><p>{entry.business} · {entry.name} · {entry.email}</p></div><div className="outcome-queue-meta"><strong>{entry.pilotDisplay}</strong><span>{dateLabel(entry.createdAt)}</span></div></article>)}</div> : <div className="desk-empty"><div className="empty-glyph">↗</div><h4>No pilots in the queue.</h4><p>New outcome orders will appear here after intake.</p></div>}</section></div>
+}
+
+function AgentsView({ agents, onRefresh }: { agents: Agent[]; onRefresh: () => Promise<unknown> }) {
+  const live = agents.filter((agent) => Date.now() - new Date(agent.lastSeenAt).getTime() < 120000)
+  return <div className="desk-content"><section className="control-intro agent-intro"><div><p className="desk-kicker">MCP agent network</p><h2>See who is<br /><em>connected.</em></h2><p>Agents announce themselves during MCP initialization. Last-seen, current tool, and connection state are recorded here without inventing activity.</p></div><div className="agent-signal"><span><i /> {live.length} live</span><button className="desk-secondary" onClick={() => void onRefresh()}>Refresh agents</button></div></section><section className="desk-panel"><div className="desk-panel-head"><div><p className="desk-kicker">{agents.length} registered</p><h3>Connected agents</h3></div><span className="desk-table-note">MCP / last seen</span></div>{agents.length ? <div className="agent-list">{agents.map((agent) => { const isLive = Date.now() - new Date(agent.lastSeenAt).getTime() < 120000; return <article className="agent-row" key={agent.id}><span className={`agent-dot ${isLive ? 'live' : ''}`} /><div><h4>{agent.name}</h4><p>{agent.version ? `v${agent.version} · ` : ''}{agent.currentAction || 'Waiting for activity'}</p></div><div className="agent-last"><b>{isLive ? 'Connected' : 'Idle'}</b><span>{dateLabel(agent.lastSeenAt)}</span></div></article>})}</div> : <div className="desk-empty"><div className="empty-glyph">◇</div><h4>No MCP agents registered.</h4><p>When an agent calls initialize, it will appear here with its last-seen status.</p></div>}</section></div>
 }
 
 function Metric({ label, value, note, tone }: { label: string; value: string; note: string; tone?: string }) { return <article className={`metric-card ${tone || ''}`}><div className="metric-top"><span>{label}</span><i /></div><strong>{value}</strong><small>{note}</small></article> }
