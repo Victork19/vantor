@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import './styles.css'
 import { DeskRouter } from './desk'
 import { OutcomesPage } from './outcomes'
+import { Mark } from './logo'
 
 const clientProjects = [
   ['The Interior Genie', 'Interior design', 'https://opnr-preview.pages.dev/interior-genie'],
@@ -30,7 +31,6 @@ const flagshipProjects = [
   ['iTradeX', 'Engineering case study', '05', '/work/itradex'],
 ]
 
-const Mark = () => <span className="mark" aria-hidden="true"><i /><i /><i /></span>
 
 /* Proof sits below the outcomes marketplace on the homepage: the offer leads,
    the engineering record supports it. */

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import './outcomes.css'
+import { Mark } from './logo'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -22,7 +23,6 @@ const OFFERS: Offer[] = [
 const BUNDLE = { slug: 'school-bundle', name: 'School bundle', outcome: 'Admissions in season. Fees in term. One operating rhythm across the year.', pilotDisplay: '₦125,000', depositDisplay: '₦62,500', subDisplay: '₦150,000 to ₦200,000', subNote: 'per month across the year' }
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '')
 const api = (path: string) => API_BASE + path
-const Mark = () => <span className="mark" aria-hidden="true"><i /><i /><i /></span>
 
 function useMotion(hash: string) {
   useEffect(() => {

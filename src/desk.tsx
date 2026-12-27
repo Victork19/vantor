@@ -1,6 +1,7 @@
 import { Component, useEffect, useMemo, useState, type ErrorInfo, type FormEvent, type ReactNode } from 'react'
 import './desk.css'
 import './control-room.css'
+import { Mark } from './logo'
 
 type InvoiceStatus = 'Draft' | 'Issued' | 'Partially Paid' | 'Paid' | 'Overdue' | 'Cancelled'
 type LineItem = { name: string; description: string; quantity: number; unitPrice: number }
@@ -10,7 +11,7 @@ type Invoice = {
   charges: number; paid: number; status: InvoiceStatus; token: string; createdAt: string
 }
 type DeskView = 'overview' | 'invoices' | 'outcomes' | 'agents' | 'catalog' | 'settings'
-type Agent = { id: string; name: string; version?: string; status: string; presence?: 'connected' | 'idle' | 'offline' | 'unknown'; connected?: boolean; secondsAgo?: number | null; currentAction?: string; lastMethod?: string; lastError?: string; lastSeenAt: string; firstSeenAt: string; currentOrderId?: string | null; currentBatchTitle?: string | null; currentBatchStatus?: string | null; batchesPrepared?: number; proofsUploaded?: number; calls?: number; tokensSpent?: number; inputTokens?: number; outputTokens?: number; tokensReportedAt?: string | null; revokedAt?: string | null; revokeReason?: string | null }
+type Agent = { id: string; name: string; version?: string; status: string; presence?: 'connected' | 'idle' | 'offline' | 'unknown'; connected?: boolean; secondsAgo?: number | null; currentAction?: string; lastMethod?: string; lastError?: string; lastSeenAt: string; firstSeenAt: string; currentOrderId?: string | null; currentBatchTitle?: string | null; currentBatchStatus?: string | null; batchesPrepared?: number; proofsUploaded?: number; calls?: number; tokensSpent?: number; inputTokens?: number; outputTokens?: number; tokensReportedAt?: string | null; revokedAt?: string | null; revokeReason?: string | null; role?: 'worker' | 'top' }
 type PreparedBatch = { title?: string; summary?: string; count?: number | null }
 type ProofItem = { title: string; detail?: string; link?: string; uploadedAt?: string }
 type BatchRecord = { id: string; seq: number; title: string; summary?: string; count?: number | null; status: string; agentName?: string; preparedAt?: string; proofAt?: string | null }
@@ -37,9 +38,9 @@ const token = () => {
   }
   throw new Error('Secure randomness is unavailable in this browser.')
 }
-const readInvoices = (): Invoice[] => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]') } catch { return [] } }
+const readInvoices = (): Invoice[] => [] // legacy local invoices retired: public invoices load from the API only
 const fromApiInvoice = (row: any): Invoice => ({ id: row.id, number: row.invoice_number || row.number, client: row.client_name || row.client || '', email: row.client_email || row.email || '', title: row.title || '', description: row.description || '', issueDate: row.issue_date || row.issueDate, dueDate: row.due_date || row.dueDate, currency: row.currency || 'NGN', items: (row.items || []).map((item: any) => ({ name: item.name, description: item.description || '', quantity: Number(item.quantity), unitPrice: Number(item.unit_price_minor || 0) / 100 })), discount: Number(row.discount_minor || 0) / 100, tax: Number(row.tax_minor || 0) / 100, charges: Number(row.charges_minor || 0) / 100, paid: Number(row.paid_minor || 0) / 100, status: row.status, token: row.token || row.public_token || '', createdAt: row.created_at || new Date().toISOString() })
-async function deskApi(path: string, options?: RequestInit) { const response = await fetch(`${API_BASE_URL}${path}`, { ...options, credentials: 'include', headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) } }); const payload = await response.json().catch(() => ({})); if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`); return payload }
+async function deskApi(path: string, options?: RequestInit) { const response = await fetch(`${API_BASE_URL}${path}`, { ...options, credentials: 'include', headers: { 'Content-Type': 'application/json', 'x-vantor-desk': '1', ...(options?.headers || {}) } }); const payload = await response.json().catch(() => ({})); if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`); return payload }
 
 function statusFor(invoice: Invoice): InvoiceStatus {
   const total = totalOf(invoice)
@@ -50,7 +51,6 @@ function statusFor(invoice: Invoice): InvoiceStatus {
   return 'Issued'
 }
 
-const Mark = () => <span className="mark" aria-hidden="true"><i /><i /><i /></span>
 const Icon = ({ name }: { name: 'grid' | 'receipt' | 'settings' | 'queue' | 'network' | 'catalog' }) => <svg className="nav-icon-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{name === 'grid' && <><rect x="3" y="3" width="5" height="5" /><rect x="12" y="3" width="5" height="5" /><rect x="3" y="12" width="5" height="5" /><rect x="12" y="12" width="5" height="5" /></>}{name === 'receipt' && <><path d="M5 3h10v14l-2-1.5L10 17l-3-1.5L5 17V3Z" /><path d="M8 7h4M8 10h4" /></>}{name === 'settings' && <><circle cx="10" cy="10" r="3" /><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M15.7 4.3l-1.4 1.4M5.7 14.3l-1.4 1.4" /></>}{name === 'queue' && <><path d="M4 5h12M4 10h8M4 15h5" /><path d="m14 13 3 3-3 3" /></>}{name === 'network' && <><circle cx="10" cy="4" r="2" /><circle cx="4" cy="15" r="2" /><circle cx="16" cy="15" r="2" /><path d="m8.8 5.7-3.6 7.5M11.2 5.7l3.6 7.5M6 15h8" /></>}{name === 'catalog' && <><path d="M4 5h12M4 10h12M4 15h8" /><path d="M15 13v4M13 15h4" /></>}</svg>
 
 export function DeskRouter() {
@@ -119,7 +119,7 @@ function DeskApp() {
   const issue = async (invoice: Invoice) => { await deskApi(`/api/invoices/${invoice.id}/issue`, { method: 'POST' }); const rows = await deskApi('/api/invoices'); setInvoices(rows.map(fromApiInvoice)); setNotice('Invoice issued and ready to share'); window.setTimeout(() => setNotice(''), 2400) }
   const updateOutcome = async (id: string, payload: Record<string, unknown>) => { try { await deskApi('/api/outcomes/operator/update', { method: 'POST', body: JSON.stringify({ id, ...payload }) }); setNotice('Outcome updated'); await loadControlRoom() } catch (error) { setNotice(error instanceof Error ? error.message : 'Outcome could not be updated') } window.setTimeout(() => setNotice(''), 2600) }
   const ensureToken = async (invoice: Invoice) => { if (invoice.token) return invoice.token; const result = await deskApi(`/api/invoices/${invoice.id}/public-link`, { method: 'POST' }); setInvoices((current) => current.map((item) => item.id === invoice.id ? { ...item, token: result.token } : item)); return result.token }
-  const copyLink = async (invoice: Invoice) => { try { if (!navigator.clipboard) throw new Error('Clipboard unavailable'); const invoiceToken = await ensureToken(invoice); await navigator.clipboard.writeText(`${window.location.origin}/invoice/${invoiceToken}`); setNotice('Public invoice link copied') } catch { setNotice('Copy failed — use the View link to copy it manually') } window.setTimeout(() => setNotice(''), 2400) }
+  const copyLink = async (invoice: Invoice) => { try { if (!navigator.clipboard) throw new Error('Clipboard unavailable'); const invoiceToken = await ensureToken(invoice); await navigator.clipboard.writeText(`${window.location.origin}/invoice/${invoiceToken}`); setNotice('Fresh public invoice link copied. Any older copied link for this invoice no longer works.') } catch { setNotice('Copy failed — use the View link to copy it manually') } window.setTimeout(() => setNotice(''), 2400) }
   const openInvoice = async (invoice: Invoice) => { try { const invoiceToken = await ensureToken(invoice); window.location.href = `/invoice/${invoiceToken}` } catch { setNotice('Invoice link could not be generated') } }
   const viewTitle = view === 'overview' ? 'Overview' : view === 'invoices' ? 'Invoices' : view === 'outcomes' ? 'Outcome queue' : view === 'agents' ? 'Agents' : view === 'catalog' ? 'Catalog' : 'Settings'
   const liveAgents = agents.filter((agent) => agent.presence === 'connected' || agent.connected).length
@@ -255,6 +255,7 @@ function AgentsView({ agents, error, onRefresh }: { agents: Agent[]; error: stri
   return <div className="desk-content">
     <div className="page-lead"><p>Agents heartbeat on every MCP call. Connected means seen in the last 5 minutes, idle up to 30 minutes, then offline.</p><button className="desk-secondary" onClick={() => void onRefresh()}>Refresh</button></div>
     <ConnectAgentPanel />
+    <ApprovalsPanel />
     <section className="summary-strip" aria-label="Agent presence summary">
       <div><span>Connected</span><strong>{live}</strong><small>{idle} idle, {agents.length - live - idle} offline</small></div>
       <div><span>Batches prepared</span><strong>{agents.reduce((sum, agent) => sum + (agent.batchesPrepared || 0), 0)}</strong><small>across all agents</small></div>
@@ -264,7 +265,7 @@ function AgentsView({ agents, error, onRefresh }: { agents: Agent[]; error: stri
     {error && <div className="desk-alert inline" role="alert">{error}<button onClick={() => void onRefresh()}>Retry</button></div>}
     {error ? <section className="desk-panel"><div className="desk-empty"><h4>Agent registry unavailable.</h4><p>This is a Worker or database issue, not an empty agent network.</p></div></section>
     : sorted.length ? <section className="agent-grid" aria-label="Agents">{sorted.map((agent) => { const presence = presenceOf(agent); return <article className="agent-card" key={agent.id}>
-      <div className="agent-card-head"><span className={`agent-dot ${presence}`} /><div><h4>{agent.name}</h4><p>{agent.version ? `Version ${agent.version} · ` : ''}{seenLabel(agent)}</p></div><span className={`status ${presence === 'connected' ? 'status-paid' : presence === 'idle' ? 'status-idle' : 'status-draft'}`}>{presence === 'connected' ? 'Connected' : presence === 'idle' ? 'Idle' : presence === 'disconnected' ? 'Disconnected' : 'Offline'}</span></div>
+      <div className="agent-card-head"><span className={`agent-dot ${presence}`} /><div><h4>{agent.name}</h4><p>{agent.role === 'top' ? 'Top agent · ' : 'Worker · '}{agent.version ? `Version ${agent.version} · ` : ''}{seenLabel(agent)}</p></div><span className={`status ${presence === 'connected' ? 'status-paid' : presence === 'idle' ? 'status-idle' : 'status-draft'}`}>{presence === 'connected' ? 'Connected' : presence === 'idle' ? 'Idle' : presence === 'disconnected' ? 'Disconnected' : 'Offline'}</span></div>
       <div className="agent-current">
         <strong>{agent.currentBatchTitle ? `Batch: ${agent.currentBatchTitle}` : agent.currentAction || 'Waiting for activity'}</strong>
         <p>{agent.currentBatchStatus ? agent.currentBatchStatus.replaceAll('_', ' ') : agent.lastMethod ? `Last call: ${agent.lastMethod}` : 'No call recorded yet'}{agent.currentOrderId ? ` · Order ${agent.currentOrderId}` : ''}</p>
@@ -288,11 +289,17 @@ function AgentsView({ agents, error, onRefresh }: { agents: Agent[]; error: stri
 }
 
 
-type McpConnection = { url: string; config: string; prompt: string; pack: string; tools: string[] }
+type McpConnection = { url: string; tools: string[]; note?: string }
+type IssuedPack = { agent_id: string; name: string; role: string; pack: string; config: string; prompt: string; url: string; tools: string[] }
 function ConnectAgentPanel() {
   const [connection, setConnection] = useState<McpConnection | null>(null)
   const [state, setState] = useState('Loading secure connection…')
   const [copied, setCopied] = useState('')
+  const [agentId, setAgentId] = useState('')
+  const [agentName, setAgentName] = useState('')
+  const [role, setRole] = useState<'worker' | 'top'>('worker')
+  const [issued, setIssued] = useState<IssuedPack | null>(null)
+  const [busy, setBusy] = useState(false)
   useEffect(() => {
     deskApi('/api/mcp-connection')
       .then((payload) => { setConnection(payload); setState('') })
@@ -303,21 +310,79 @@ function ConnectAgentPanel() {
     try { await navigator.clipboard.writeText(text); setCopied(`${label} copied. Give it to the agent, then watch this page: it appears here after its first heartbeat.`) }
     catch { setCopied('Copy failed in this browser. Select the text in the box and copy it manually.') }
   }
+  const issue = async () => {
+    if (busy) return
+    setBusy(true); setCopied('')
+    try {
+      const payload = await deskApi('/api/agents/credentials', { method: 'POST', body: JSON.stringify({ agent_id: agentId.trim(), name: agentName.trim(), role }) })
+      setIssued(payload)
+      setCopied(`Credential issued for ${payload.name} (${payload.agent_id}), role ${payload.role}. The pack below is shown once. Issuing again for the same agent_id rotates and kills the old token.`)
+    } catch (error) { setCopied(error instanceof Error ? error.message : 'Credential could not be issued.') }
+    finally { setBusy(false) }
+  }
   return <section className="desk-panel connect-agent" aria-label="Connect an AI agent">
-    <div className="desk-panel-head"><div><h3>Connect an AI agent</h3><p>Copy one pack, hand it to the agent, and it can claim work, prepare batches for buyer approval, and upload proof. It shows up below after its first heartbeat. This page refreshes every 15 seconds.</p></div>{connection && <span className="status status-paid">MCP ready</span>}</div>
+    <div className="desk-panel-head"><div><h3>Connect an AI agent</h3><p>Each agent gets its own scoped credential. Workers claim and deliver queue work. Only a top agent can invoice or change the catalog, and only with your signed approval. Disconnecting an agent revokes its credential everywhere.</p></div>{connection && <span className="status status-paid">MCP ready</span>}</div>
     <div className="connect-agent-body">
       {state && <p className="connect-state" role="status">{state}</p>}
       {connection && <>
         <label className="connect-url">MCP endpoint<input readOnly value={connection.url} onFocus={(e) => e.currentTarget.select()} /></label>
-        <div className="connect-actions">
-          <button className="desk-primary" onClick={() => void copy('Connection pack', connection.pack)}>Copy connection pack</button>
-          <button className="desk-secondary" onClick={() => void copy('MCP config', connection.config)}>Copy MCP config JSON</button>
-          <button className="desk-secondary" onClick={() => void copy('Agent prompt', connection.prompt)}>Copy agent prompt</button>
+        <div className="form-grid">
+          <label>Agent id<input value={agentId} onChange={(e) => setAgentId(e.target.value)} placeholder="jacky-main" autoComplete="off" /></label>
+          <label>Agent name<input value={agentName} onChange={(e) => setAgentName(e.target.value)} placeholder="Jacky" autoComplete="off" /></label>
+          <label>Role<select value={role} onChange={(e) => setRole(e.target.value as 'worker' | 'top')}><option value="worker">Worker: queue only</option><option value="top">Top agent: invoice and catalog with approval</option></select></label>
         </div>
-        <details className="connect-details"><summary>Preview what the agent receives</summary><pre>{connection.pack}</pre></details>
-        <p className="connect-note">The pack contains the operator key. Treat it like a password and only give it to an agent you trust. Tools: {connection.tools.join(', ')}.</p>
+        <div className="connect-actions">
+          <button className="desk-primary" onClick={() => void issue()} disabled={busy || !agentId.trim() || !agentName.trim()}>{busy ? 'Issuing…' : 'Issue credential and pack'}</button>
+          {issued && <button className="desk-secondary" onClick={() => void copy('Connection pack', issued.pack)}>Copy connection pack</button>}
+          {issued && <button className="desk-secondary" onClick={() => void copy('MCP config', issued.config)}>Copy MCP config JSON</button>}
+          {issued && <button className="desk-secondary" onClick={() => void copy('Agent prompt', issued.prompt)}>Copy agent prompt</button>}
+        </div>
+        {issued && <details className="connect-details" open><summary>Pack for {issued.name} ({issued.role}), shown once</summary><pre>{issued.pack}</pre></details>}
+        <p className="connect-note">The old shared operator key no longer works. Treat each pack like a password for that one agent. Tools: {connection.tools.join(', ')}.</p>
       </>}
       {copied && <p className="connect-copied" role="status">{copied}</p>}
+    </div>
+  </section>
+}
+
+function ApprovalsPanel() {
+  const [kind, setKind] = useState<'catalog' | 'invoice'>('invoice')
+  const [payloadText, setPayloadText] = useState('{\n  "client_name": "",\n  "currency": "NGN",\n  "expected_total_minor": 0,\n  "terms": ""\n}')
+  const [agentId, setAgentId] = useState('')
+  const [issued, setIssued] = useState<{ approval_token: string; expires_at: string } | null>(null)
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const issue = async () => {
+    if (busy) return
+    let payload: unknown
+    try { payload = JSON.parse(payloadText) } catch { setMessage('Payload is not valid JSON. Nothing was issued.'); return }
+    setBusy(true); setMessage('')
+    try {
+      const result = await deskApi('/api/approvals', { method: 'POST', body: JSON.stringify({ kind, payload, agent_id: agentId.trim() || undefined }) })
+      setIssued(result)
+      setMessage(`Approval issued for one exact ${kind} payload. Single use, expires ${new Date(result.expires_at).toLocaleTimeString('en-GB')}. Give the token to the top agent with the exact payload.`)
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Approval could not be issued.') }
+    finally { setBusy(false) }
+  }
+  const copyToken = async () => {
+    if (!issued) return
+    try { await navigator.clipboard.writeText(issued.approval_token); setMessage('Approval token copied.') }
+    catch { setMessage('Copy failed. Select the token and copy it manually.') }
+  }
+  return <section className="desk-panel connect-agent" aria-label="Signed approvals">
+    <div className="desk-panel-head"><div><h3>Signed approvals</h3><p>Catalog changes and MCP invoices need your single-use approval token, bound to the exact payload. An agent saying you approved is no longer enough.</p></div></div>
+    <div className="connect-agent-body">
+      <div className="form-grid">
+        <label>Kind<select value={kind} onChange={(e) => setKind(e.target.value as 'catalog' | 'invoice')}><option value="invoice">Invoice: client_name, currency, expected_total_minor, terms</option><option value="catalog">Catalog: action, slug, offer or patch and snapshot</option></select></label>
+        <label>Bound agent id (optional)<input value={agentId} onChange={(e) => setAgentId(e.target.value)} placeholder="jacky-main" autoComplete="off" /></label>
+        <label className="span-2">Exact payload JSON<textarea rows={7} value={payloadText} onChange={(e) => setPayloadText(e.target.value)} spellCheck={false} /></label>
+      </div>
+      <div className="connect-actions">
+        <button className="desk-primary" onClick={() => void issue()} disabled={busy}>{busy ? 'Issuing…' : 'Issue approval token'}</button>
+        {issued && <button className="desk-secondary" onClick={() => void copyToken()}>Copy approval token</button>}
+      </div>
+      {issued && <label className="connect-url">Approval token, shown once<input readOnly value={issued.approval_token} onFocus={(e) => e.currentTarget.select()} /></label>}
+      {message && <p className="connect-copied" role="status">{message}</p>}
     </div>
   </section>
 }
