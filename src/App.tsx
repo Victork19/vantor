@@ -90,7 +90,7 @@ function App() {
   return <div className="site-shell">
     <header className={`nav ${menu ? 'menu-open' : ''}`}>
       <a className="brand" href="#top"><Mark /><span>VANTOR</span></a>
-      <nav className="nav-links" aria-label="Primary navigation"><a href="#work" onClick={() => setMenu(false)}>Work</a><a href="#approach" onClick={() => setMenu(false)}>Approach</a><a href="#clients" onClick={() => setMenu(false)}>Websites</a></nav>
+      <nav className="nav-links" aria-label="Primary navigation"><a href="/outcomes/">Outcomes</a><a href="#work" onClick={() => setMenu(false)}>Work</a><a href="#approach" onClick={() => setMenu(false)}>Approach</a><a href="#clients" onClick={() => setMenu(false)}>Websites</a></nav>
       <a className="nav-cta" href="#contact">Start a conversation <Arrow /></a>
       <button className="menu-toggle" onClick={() => setMenu(!menu)} aria-expanded={menu}>{menu ? 'Close' : 'Menu'}</button>
     </header>
