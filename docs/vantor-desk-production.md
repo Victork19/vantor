@@ -30,6 +30,6 @@ The Desk UI is functional as a local workspace: it creates drafts, issues invoic
 
 ## Verification
 
-`npm.cmd run build` passes. Live payment, multi-user authorization, D1 persistence, webhook verification, reconciliation, and mobile browser rendering still require the server integration and Bachs contract above.
+`npm run build` passes and `npm test` runs Worker tests (approval gate, batch sequence and overlap, webhook amount match, buyer token, MCP tools and presence expiry, login throttle, shaped public invoice, settings) against SQLite with the real migrations applied. Live payment, multi-user authorization, D1 persistence, webhook verification, reconciliation, and mobile browser rendering still require the server integration and Bachs contract above.
 
-After binding D1 and adding `BACHS_API_KEY`, verify the deployment at `/api/health`. It should return HTTP 200 with `worker: "ok"`, `database: "connected"`, and `bachs: "configured"`. It returns 503 when a required binding is missing.
+After binding D1 and adding `BACHS_API_KEY`, verify the deployment at `/api/health`. Public callers get only `{ ok, version }` (HTTP 503 when a required binding is missing); the signed-in admin also gets `database: "connected"` and `bachs: "configured"` detail, which the Desk Settings view shows. `/api/auth/status` likewise returns only whether admin auth is configured, never the admin email or which secrets are set.

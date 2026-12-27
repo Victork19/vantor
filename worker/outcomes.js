@@ -6,6 +6,16 @@
 // webhook marks the order paid.
 // Storage: existing D1 binding env.DB, tables from migrations/0005_outcomes.sql.
 // Operator auth: OPERATOR_KEY secret (Bearer or x-operator-key).
+// Agent presence: every authenticated MCP call heartbeats into mcp_agents
+// (connected = seen in last 5 minutes, idle to 30, then offline, computed
+// on read so stale rows expire). Work is batch by batch: prepare_batch
+// creates an outcome_batches row, the buyer approves or rejects that
+// batch, proof closes it, then the next sequence can be prepared.
+// Tables ship in migrations/0008. outcome_batches is also lazy-created
+// here (idempotent), and heartbeat falls back to the 0006 agent columns
+// until 0008 adds the presence columns, so deploying the Worker before
+// the migration degrades presence detail instead of breaking work or
+// making the migration fail on duplicate columns.
 // Prices approved by Victor 27 Dec 2026. NGN is the approved home price;
 // other countries see an indicative conversion and checkout charges the
 // USD anchor deposit. Balance is due on proof pack delivery.
@@ -156,6 +166,16 @@ function timingSafeEqual(a, b) {
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
+function randomHex(byteCount) {
+  const bytes = new Uint8Array(byteCount);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function randomToken(byteCount = 32) {
+  const bytes = new Uint8Array(byteCount);
+  crypto.getRandomValues(bytes);
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 function operatorAuth(request, env, controlRoomAdmin = false) {
   if (controlRoomAdmin) return true;
   if (!env.OPERATOR_KEY) return "unconfigured";
@@ -164,42 +184,159 @@ function operatorAuth(request, env, controlRoomAdmin = false) {
 }
 
 let agentRegistryReady;
+let agentHasPresenceColumns = false;
 async function ensureAgentRegistry(env) {
   if (!env.DB) return;
   if (!agentRegistryReady) {
-    agentRegistryReady = env.DB.batch([
-      env.DB.prepare(`CREATE TABLE IF NOT EXISTS mcp_agents (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        version TEXT,
-        status TEXT NOT NULL DEFAULT 'connected',
-        current_action TEXT,
-        last_error TEXT,
-        user_agent TEXT,
-        last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    agentRegistryReady = (async () => {
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS mcp_agents (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, version TEXT,
+        status TEXT NOT NULL DEFAULT 'connected', current_action TEXT, last_error TEXT,
+        user_agent TEXT, last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-      )`),
-      env.DB.prepare('CREATE INDEX IF NOT EXISTS mcp_agents_last_seen_idx ON mcp_agents(last_seen_at DESC)')
-    ]).catch((error) => { agentRegistryReady = undefined; throw error; });
+      )`).run();
+      // Presence columns arrive with migration 0008. Never ALTER here:
+      // adding them lazily would make 0008 fail later on duplicate
+      // columns. Until 0008 runs, heartbeat writes the 0006 columns only
+      // and presence expiry still works from last_seen_at.
+      const info = await env.DB.prepare("PRAGMA table_info(mcp_agents)").all();
+      const existing = new Set((info.results || []).map((col) => col.name));
+      agentHasPresenceColumns = existing.has("current_order_id") && existing.has("calls");
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS outcome_batches (
+        id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES outcome_orders(id),
+        seq INTEGER NOT NULL, title TEXT, summary TEXT, count INTEGER,
+        status TEXT NOT NULL, agent_id TEXT, agent_name TEXT,
+        prepared_at TEXT NOT NULL, decided_at TEXT, proof_at TEXT,
+        UNIQUE(order_id, seq)
+      )`).run();
+      await env.DB.batch([
+        env.DB.prepare("CREATE INDEX IF NOT EXISTS mcp_agents_last_seen_idx ON mcp_agents(last_seen_at DESC)"),
+        env.DB.prepare("CREATE INDEX IF NOT EXISTS outcome_batches_order_idx ON outcome_batches(order_id, seq)"),
+        env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS outcome_batches_open_idx ON outcome_batches(order_id)
+          WHERE status IN ('awaiting_approval', 'approved', 'in_delivery')`),
+      ]);
+    })().catch((error) => { agentRegistryReady = undefined; throw error; });
   }
   await agentRegistryReady;
+  if (!agentHasPresenceColumns) {
+    // Migration 0008 may have landed after this isolate started.
+    try {
+      const info = await env.DB.prepare("PRAGMA table_info(mcp_agents)").all();
+      const existing = new Set((info.results || []).map((col) => col.name));
+      agentHasPresenceColumns = existing.has("current_order_id") && existing.has("calls");
+    } catch { /* keep legacy heartbeat */ }
+  }
 }
 
-async function recordMcpAgent(env, request, message) {
-  if (!env.DB || !message) return;
+const slugId = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
+// Stable identity precedence: explicit x-agent-id header or agent_id arg,
+// then MCP session id, then a fingerprint of the user agent. Agents that
+// want a durable named presence should pass agent_id on every call.
+async function agentIdentity(request, args, clientInfo) {
+  const name = String(args?.agent_name || args?.agentName || request?.headers.get("x-agent-name") || clientInfo?.name || "MCP agent").slice(0, 120);
+  const version = String(clientInfo?.version || request?.headers.get("x-agent-version") || "").slice(0, 80);
+  const explicit = slugId(request?.headers.get("x-agent-id")) || slugId(args?.agent_id || args?.agentId) || slugId(request?.headers.get("mcp-session-id"));
+  const userAgent = request?.headers.get("user-agent") || "";
+  const id = explicit || (userAgent ? `agent_${(await sha256Hex(userAgent)).slice(0, 20)}` : "operator-agent");
+  return { id, name, version, userAgent: userAgent || null, clientInfo: clientInfo ? JSON.stringify(clientInfo).slice(0, 300) : null };
+}
+
+async function heartbeat(env, identity, method, current = {}) {
+  try {
+    if (!env.DB || !identity) return;
+    await ensureAgentRegistry(env);
+    const now = new Date().toISOString();
+    if (!agentHasPresenceColumns) {
+      await env.DB.prepare(`INSERT INTO mcp_agents
+        (id, name, version, status, current_action, user_agent, last_seen_at, first_seen_at, updated_at)
+        VALUES (?, ?, ?, 'connected', ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          name = CASE WHEN excluded.name = 'MCP agent' THEN mcp_agents.name ELSE excluded.name END,
+          version = COALESCE(NULLIF(excluded.version, ''), mcp_agents.version),
+          status = 'connected', current_action = excluded.current_action,
+          user_agent = COALESCE(excluded.user_agent, mcp_agents.user_agent),
+          last_seen_at = excluded.last_seen_at, updated_at = excluded.updated_at`)
+        .bind(identity.id, identity.name, identity.version || null, method || "", identity.userAgent, now, now, now).run();
+      return;
+    }
+    await env.DB.prepare(`INSERT INTO mcp_agents
+      (id, name, version, status, current_action, user_agent, client_info, last_method,
+       current_order_id, current_batch_title, current_batch_status,
+       batches_prepared, proofs_uploaded, calls, last_seen_at, first_seen_at, updated_at)
+      VALUES (?, ?, ?, 'connected', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = CASE WHEN excluded.name = 'MCP agent' THEN mcp_agents.name ELSE excluded.name END,
+        version = COALESCE(NULLIF(excluded.version, ''), mcp_agents.version),
+        status = 'connected', current_action = excluded.current_action,
+        user_agent = COALESCE(excluded.user_agent, mcp_agents.user_agent),
+        client_info = COALESCE(excluded.client_info, mcp_agents.client_info),
+        last_method = excluded.last_method,
+        current_order_id = COALESCE(excluded.current_order_id, mcp_agents.current_order_id),
+        current_batch_title = COALESCE(excluded.current_batch_title, mcp_agents.current_batch_title),
+        current_batch_status = COALESCE(excluded.current_batch_status, mcp_agents.current_batch_status),
+        batches_prepared = mcp_agents.batches_prepared + excluded.batches_prepared,
+        proofs_uploaded = mcp_agents.proofs_uploaded + excluded.proofs_uploaded,
+        calls = mcp_agents.calls + 1,
+        last_seen_at = excluded.last_seen_at, updated_at = excluded.updated_at`)
+      .bind(identity.id, identity.name, identity.version || null, method || "", identity.userAgent,
+        identity.clientInfo, method || "", current.orderId || null, current.batchTitle || null,
+        current.batchStatus || null, current.countBatch ? 1 : 0, current.countProof ? 1 : 0,
+        now, now, now).run();
+  } catch { /* presence must never break the work itself */ }
+}
+
+const CONNECTED_WINDOW_MS = 5 * 60 * 1000;
+const IDLE_WINDOW_MS = 30 * 60 * 1000;
+// SQLite CURRENT_TIMESTAMP is UTC without a zone marker; normalize so
+// browsers do not read it as local time.
+function parseSeenAt(value) {
+  if (!value) return null;
+  const text = String(value);
+  const parsed = Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text) ? `${text.replace(" ", "T")}Z` : text);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+function shapeAgent(row, now = Date.now()) {
+  const seenMs = parseSeenAt(row.last_seen_at);
+  const firstMs = parseSeenAt(row.first_seen_at);
+  const ageMs = seenMs === null ? null : Math.max(0, now - seenMs);
+  const presence = ageMs === null ? "unknown" : ageMs <= CONNECTED_WINDOW_MS ? "connected" : ageMs <= IDLE_WINDOW_MS ? "idle" : "offline";
+  return {
+    id: row.id, name: row.name || row.id, version: row.version || "",
+    // status carries the expired presence, never a stale stored 'connected'.
+    status: presence, presence, connected: presence === "connected",
+    secondsAgo: ageMs === null ? null : Math.round(ageMs / 1000),
+    currentAction: row.current_action || "", lastMethod: row.last_method || "",
+    lastError: row.last_error || "",
+    lastSeenAt: seenMs === null ? row.last_seen_at : new Date(seenMs).toISOString(),
+    firstSeenAt: firstMs === null ? row.first_seen_at : new Date(firstMs).toISOString(),
+    currentOrderId: row.current_order_id || null,
+    currentBatchTitle: row.current_batch_title || null,
+    currentBatchStatus: row.current_batch_status || null,
+    batchesPrepared: Number(row.batches_prepared || 0),
+    proofsUploaded: Number(row.proofs_uploaded || 0),
+    calls: Number(row.calls || 0),
+  };
+}
+async function agentsPresence(env) {
+  if (!env.DB) return { connected: 0, total: 0, windowMinutes: 5, agents: [] };
   await ensureAgentRegistry(env);
-  const client = message.params && message.params.clientInfo;
-  const name = String(client?.name || request.headers.get('x-agent-name') || 'MCP agent').slice(0, 120);
-  const version = String(client?.version || request.headers.get('x-agent-version') || '').slice(0, 80);
-  const fingerprint = await sha256Hex(`${name}|${version}|${request.headers.get('user-agent') || ''}`);
-  const id = `agent_${fingerprint.slice(0, 20)}`;
-  const action = message.method === 'tools/call' ? String(message.params?.name || 'tools/call').slice(0, 120) : message.method;
-  await env.DB.prepare(`INSERT INTO mcp_agents (id, name, version, status, current_action, user_agent)
-    VALUES (?, ?, ?, 'connected', ?, ?)
-    ON CONFLICT(id) DO UPDATE SET name = excluded.name, version = excluded.version,
-    status = 'connected', current_action = excluded.current_action, user_agent = excluded.user_agent,
-    last_seen_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP`).bind(id, name, version || null, action, request.headers.get('user-agent') || null).run();
+  const rows = await env.DB.prepare("SELECT * FROM mcp_agents ORDER BY last_seen_at DESC LIMIT 100").all();
+  const now = Date.now();
+  const agents = (rows.results || []).map((row) => shapeAgent(row, now));
+  return { connected: agents.filter((a) => a.connected).length, total: agents.length, windowMinutes: 5, agents };
+}
+async function batchesFor(env, orderId) {
+  try {
+    await ensureAgentRegistry(env);
+    const rows = await env.DB.prepare("SELECT * FROM outcome_batches WHERE order_id = ? ORDER BY seq ASC").bind(orderId).all();
+    return (rows.results || []).map((b) => ({
+      id: b.id, seq: Number(b.seq), title: b.title, summary: b.summary,
+      count: b.count === null ? null : Number(b.count), status: b.status,
+      agentId: b.agent_id, agentName: b.agent_name,
+      preparedAt: b.prepared_at, decidedAt: b.decided_at, proofAt: b.proof_at,
+    }));
+  } catch { return []; }
 }
 
 async function getOrder(env, id) {
@@ -210,7 +347,7 @@ async function proofFor(env, orderId) {
   const rows = await env.DB.prepare("SELECT title, detail, link, created_at AS uploadedAt FROM outcome_proof WHERE order_id = ? ORDER BY created_at ASC").bind(orderId).all();
   return rows.results || [];
 }
-function shapeOrder(row, proof, full) {
+function shapeOrder(row, proof, full, batches) {
   if (!row) return null;
   const out = {
     id: row.id, slug: row.slug, offerName: row.offer_name, name: row.name, email: row.email,
@@ -222,6 +359,8 @@ function shapeOrder(row, proof, full) {
     preparedBatch: row.prepared_batch_json ? JSON.parse(row.prepared_batch_json) : null,
     operatorNote: row.operator_note || "", proof: proof || [],
     createdAt: row.created_at, updatedAt: row.updated_at, paidAt: row.paid_at,
+    batches: batches || [], batchCount: (batches || []).length,
+    currentBatch: (batches || []).length ? batches[batches.length - 1] : null,
   };
   if (full) out.details = row.details;
   else out.detailsPreview = String(row.details || "").slice(0, 240);
@@ -252,8 +391,7 @@ async function createCheckout(env, order, origin, statusToken) {
   const checkoutUrl = result.checkout_url || result.checkoutUrl;
   const checkoutId = result.checkout_id || result.checkoutId;
   if (!response.ok || !checkoutUrl) {
-    const providerMessage = (result.error && result.error.message) || result.message || result.detail || `Provider returned HTTP ${response.status}`;
-    return { error: `Checkout could not be created: ${providerMessage}. Your place is saved; try again from your dashboard.`, status: 502 };
+    return { error: "Checkout could not be created. Your place is saved; try again from your dashboard.", status: 502 };
   }
   await env.DB.prepare("UPDATE outcome_orders SET payment_reference = ?, provider_reference = ?, payment_status = 'Pending', status = 'awaiting_payment', updated_at = CURRENT_TIMESTAMP WHERE id = ?")
     .bind(reference, checkoutId || null, order.id).run();
@@ -282,42 +420,81 @@ export async function outcomesPaymentEvent(env, body, event) {
 
 // Shared operator update. Dashboard REST and MCP run through here so the
 // approval gate can never diverge between surfaces.
-async function applyOperatorUpdate(env, id, update) {
+async function applyOperatorUpdate(env, id, update, identity = null) {
   const row = await getOrder(env, id);
   if (!row) return { httpStatus: 404, payload: { ok: false, error: "Order not found." } };
-  const next = update.status;
+  let next = update.status;
+  if (update.preparedBatch && typeof update.preparedBatch === "object") {
+    if (next && next !== "awaiting_approval") return { httpStatus: 400, payload: { ok: false, error: "A prepared batch must move the order to awaiting_approval." } };
+    next = "awaiting_approval";
+  }
+  if (update.proof && typeof update.proof === "object" && !next) next = "proof_ready";
   if (next && !STATUSES.includes(next)) return { httpStatus: 400, payload: { ok: false, error: "Unknown status. Valid: " + STATUSES.join(", ") } };
-  if (row.payment_status !== "Successful" && next && !["awaiting_payment", "payment_failed", "needs_info"].includes(next)) {
+  // Buyer decisions and payment states are not operator-settable: approval
+  // or rejection happens only through the buyer token endpoint, and paid
+  // states only through the verified Bachs webhook.
+  if (next === "approved" || next === "rejected_by_user") {
+    return { httpStatus: 409, payload: { ok: false, error: "Approval gate: only the buyer can approve or reject a batch, from their dashboard." } };
+  }
+  if (next === "queued" || next === "awaiting_payment" || next === "payment_failed") {
+    return { httpStatus: 409, payload: { ok: false, error: "Payment state is set by the verified Bachs webhook, not by the operator." } };
+  }
+  if (row.payment_status !== "Successful" && next && !["needs_info"].includes(next)) {
     return { httpStatus: 409, payload: { ok: false, error: "Deposit is not verified yet. Work starts after the verified webhook marks it paid." } };
   }
-  const decided = ["approved", "in_delivery", "proof_ready", "rejected_by_user"].includes(row.status);
-  if (next === "awaiting_approval" && decided) {
-    return { httpStatus: 409, payload: { ok: false, error: "Buyer already decided on this batch. Approval or rejection cannot be undone by preparing again." } };
+  // Batch by batch: a new batch can be prepared only when the previous
+  // batch is closed (proof uploaded) or rejected, or none exists yet.
+  // While a batch waits for the buyer, or is approved and in delivery,
+  // preparing another is blocked so batches never overlap and a buyer
+  // decision is never undone. The partial unique index on outcome_batches
+  // enforces the same rule if two prepares race.
+  const preparing = next === "awaiting_approval" || (update.preparedBatch && typeof update.preparedBatch === "object");
+  if (preparing && ["awaiting_approval", "approved", "in_delivery"].includes(row.status)) {
+    return { httpStatus: 409, payload: { ok: false, error: "Current batch is not closed yet (status: " + row.status + "). Buyer approval, delivery and proof close a batch before the next one is prepared." } };
   }
   if ((next === "in_delivery" || next === "proof_ready") && !["approved", "in_delivery", "proof_ready"].includes(row.status)) {
     return { httpStatus: 409, payload: { ok: false, error: "Approval gate: the buyer must approve the prepared batch before delivery or proof. Current status: " + row.status } };
   }
+  if (update.proof && typeof update.proof === "object" && !["approved", "in_delivery", "proof_ready"].includes(row.status)) {
+    return { httpStatus: 409, payload: { ok: false, error: "Approval gate: proof uploads only after buyer approval." } };
+  }
   let preparedJson = row.prepared_batch_json;
+  let newBatch = null;
   if (update.preparedBatch && typeof update.preparedBatch === "object") {
-    preparedJson = JSON.stringify({
-      title: String(update.preparedBatch.title || "").slice(0, 200),
-      summary: String(update.preparedBatch.summary || "").slice(0, 2000),
-      count: Number(update.preparedBatch.count) || null,
-      preparedAt: new Date().toISOString(),
-    });
+    const title = String(update.preparedBatch.title || "").slice(0, 200);
+    const summary = String(update.preparedBatch.summary || "").slice(0, 2000);
+    const count = Number(update.preparedBatch.count) || null;
+    const preparedAt = new Date().toISOString();
+    await ensureAgentRegistry(env);
+    const seqRow = await env.DB.prepare("SELECT COALESCE(MAX(seq), 0) AS maxSeq FROM outcome_batches WHERE order_id = ?").bind(id).first();
+    const seq = Number(seqRow?.maxSeq || 0) + 1;
+    newBatch = { id: crypto.randomUUID(), seq, title, summary, count, status: "awaiting_approval", preparedAt };
+    try {
+      await env.DB.prepare(`INSERT INTO outcome_batches (id, order_id, seq, title, summary, count, status, agent_id, agent_name, prepared_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'awaiting_approval', ?, ?, ?)`)
+        .bind(newBatch.id, id, seq, title, summary, count, identity?.id || null, identity?.name || null, preparedAt).run();
+    } catch {
+      return { httpStatus: 409, payload: { ok: false, error: "Current batch is not closed yet. Batches cannot overlap." } };
+    }
+    preparedJson = JSON.stringify({ title, summary, count, preparedAt, seq, batchId: newBatch.id });
   }
   if (update.proof && typeof update.proof === "object") {
-    if (!["approved", "in_delivery", "proof_ready"].includes(row.status)) {
-      return { httpStatus: 409, payload: { ok: false, error: "Approval gate: proof uploads only after buyer approval." } };
-    }
     await env.DB.prepare("INSERT INTO outcome_proof (id, order_id, title, detail, link) VALUES (?, ?, ?, ?, ?)")
       .bind(crypto.randomUUID(), id, String(update.proof.title || "Proof").slice(0, 200),
         String(update.proof.detail || "").slice(0, 2000), safeProofLink(update.proof.link)).run();
   }
+  if (next === "in_delivery" || next === "proof_ready") {
+    // Keep the open batch row in step; proof_ready closes it.
+    await ensureAgentRegistry(env);
+    await env.DB.prepare(`UPDATE outcome_batches SET status = ?,
+        proof_at = CASE WHEN ? = 'proof_ready' THEN ? ELSE proof_at END
+      WHERE id = (SELECT id FROM outcome_batches WHERE order_id = ? ORDER BY seq DESC LIMIT 1)`)
+      .bind(next, next, new Date().toISOString(), id).run();
+  }
   await env.DB.prepare("UPDATE outcome_orders SET status = ?, prepared_batch_json = ?, operator_note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
     .bind(next || row.status, preparedJson, update.note ? String(update.note).slice(0, 1000) : row.operator_note, id).run();
   const fresh = await getOrder(env, id);
-  return { httpStatus: 200, payload: { ok: true, entry: shapeOrder(fresh, await proofFor(env, id), true) } };
+  return { httpStatus: 200, payload: { ok: true, batch: newBatch, entry: shapeOrder(fresh, await proofFor(env, id), true, await batchesFor(env, id)) } };
 }
 
 // ---- MCP (remote HTTP JSON-RPC) ----
@@ -325,44 +502,62 @@ const MCP_TOOLS = [
   { name: "list_outcomes", description: "List the five outcome pilots with approved prices.", inputSchema: { type: "object", properties: {} } },
   { name: "queue_list", description: "List outcome orders, optionally filtered by status. Full buyer details for the operator. Token hashes never returned.", inputSchema: { type: "object", properties: { status: { type: "string", enum: STATUSES }, limit: { type: "number" } } } },
   { name: "queue_get", description: "Get one outcome order by id, with proof.", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
-  { name: "prepare_batch", description: "Prepare a work batch for buyer approval. Sets awaiting_approval. Blocked before deposit is verified and after buyer decision.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, summary: { type: "string" }, count: { type: "number" } }, required: ["id", "title", "summary"] } },
+  { name: "prepare_batch", description: "Prepare the next work batch for buyer approval. Sets awaiting_approval and records batch history with a sequence number. Blocked before deposit is verified and while the current batch is open (awaiting approval, approved or in delivery); batches never overlap.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, summary: { type: "string" }, count: { type: "number" } }, required: ["id", "title", "summary"] } },
   { name: "upload_proof", description: "Upload proof to the buyer dashboard. Approval gate blocks this before buyer approval.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, detail: { type: "string" }, link: { type: "string" }, status: { type: "string", enum: ["in_delivery", "proof_ready"] } }, required: ["id", "title", "detail"] } },
   { name: "set_status", description: "Move an order to agent_working or needs_info, with a note the buyer can see.", inputSchema: { type: "object", properties: { id: { type: "string" }, status: { type: "string", enum: ["agent_working", "needs_info"] }, note: { type: "string" } }, required: ["id", "status"] } },
+  { name: "agent_heartbeat", description: "Presence heartbeat. Call every few minutes while working so the operator desk shows you connected, with your current order and batch. Connected means seen in the last 5 minutes, idle to 30, then offline. Pass the same agent_id on every call for a durable named presence.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" }, current_order_id: { type: "string" }, current_batch_title: { type: "string" }, current_batch_status: { type: "string" } } } },
+  { name: "agents_list", description: "List MCP agents seen by this Worker: connected count, presence (connected/idle/offline), last seen, current order and batch per agent.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" } } } },
 ];
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 const mcpResult = (payload, isError = false) => ({ content: [{ type: "text", text: JSON.stringify(payload) }], structuredContent: payload, isError });
 
-async function mcpCallTool(env, name, args) {
+async function mcpCallTool(env, name, args, identity) {
   if (name === "list_outcomes") {
+    await heartbeat(env, identity, "tools/call:list_outcomes");
     const offers = await catalogOffers(env);
     return mcpResult({ ok: true, offers: offers.map((o) => ({ slug: o.slug, name: o.name, outcome: o.outcome, pilotNgn: o.pilotNgn, depositNgn: o.depositNgn, pilotUsd: o.pilotUsd })), bundle: BUNDLE });
   }
   if (!env.DB) return mcpResult({ ok: false, error: "Database binding is missing. Nothing was read or stored." }, true);
+  if (name === "agent_heartbeat") {
+    await heartbeat(env, identity, "tools/call:agent_heartbeat", { orderId: args.current_order_id || null, batchTitle: args.current_batch_title || null, batchStatus: args.current_batch_status || null });
+    const presence = await agentsPresence(env);
+    return mcpResult({ ok: true, you: identity.id, connectedAgents: presence.connected, totalAgents: presence.total, windowMinutes: presence.windowMinutes, agents: presence.agents });
+  }
+  if (name === "agents_list") {
+    await heartbeat(env, identity, "tools/call:agents_list");
+    const presence = await agentsPresence(env);
+    return mcpResult({ ok: true, connectedAgents: presence.connected, totalAgents: presence.total, windowMinutes: presence.windowMinutes, agents: presence.agents });
+  }
   if (name === "queue_list") {
+    await heartbeat(env, identity, "tools/call:queue_list");
     if (args.status && !STATUSES.includes(args.status)) return mcpResult({ ok: false, error: "Unknown status filter." }, true);
-    const limit = Math.min(Number(args.limit) || 50, 200);
+    const limit = Math.min(Math.max(Number(args.limit) || 50, 1), 200);
     const rows = args.status
       ? await env.DB.prepare("SELECT * FROM outcome_orders WHERE status = ? ORDER BY created_at DESC LIMIT ?").bind(args.status, limit).all()
       : await env.DB.prepare("SELECT * FROM outcome_orders ORDER BY created_at DESC LIMIT ?").bind(limit).all();
     const entries = [];
-    for (const row of rows.results || []) entries.push(shapeOrder(row, await proofFor(env, row.id), true));
+    for (const row of rows.results || []) entries.push(shapeOrder(row, await proofFor(env, row.id), true, await batchesFor(env, row.id)));
     return mcpResult({ ok: true, count: entries.length, entries });
   }
   if (name === "queue_get") {
     const row = await getOrder(env, args.id);
+    await heartbeat(env, identity, "tools/call:queue_get", { orderId: row?.id || null, batchStatus: row?.status || null });
     if (!row) return mcpResult({ ok: false, error: "Order not found." }, true);
-    return mcpResult({ ok: true, entry: shapeOrder(row, await proofFor(env, row.id), true) });
+    return mcpResult({ ok: true, entry: shapeOrder(row, await proofFor(env, row.id), true, await batchesFor(env, row.id)) });
   }
   if (name === "prepare_batch") {
-    const r = await applyOperatorUpdate(env, args.id, { status: "awaiting_approval", preparedBatch: { title: args.title, summary: args.summary, count: args.count } });
+    const r = await applyOperatorUpdate(env, args.id, { status: "awaiting_approval", preparedBatch: { title: args.title, summary: args.summary, count: args.count } }, identity);
+    await heartbeat(env, identity, "tools/call:prepare_batch", { orderId: args.id, batchTitle: args.title, batchStatus: "awaiting_approval", countBatch: r.httpStatus === 200 });
     return mcpResult(r.payload, r.httpStatus !== 200);
   }
   if (name === "upload_proof") {
-    const r = await applyOperatorUpdate(env, args.id, { status: args.status || "proof_ready", proof: { title: args.title, detail: args.detail, link: args.link } });
+    const r = await applyOperatorUpdate(env, args.id, { status: args.status || "proof_ready", proof: { title: args.title, detail: args.detail, link: args.link } }, identity);
+    await heartbeat(env, identity, "tools/call:upload_proof", { orderId: args.id, batchTitle: args.title, batchStatus: args.status || "proof_ready", countProof: r.httpStatus === 200 });
     return mcpResult(r.payload, r.httpStatus !== 200);
   }
   if (name === "set_status") {
-    const r = await applyOperatorUpdate(env, args.id, { status: args.status, note: args.note });
+    const r = await applyOperatorUpdate(env, args.id, { status: args.status, note: args.note }, identity);
+    await heartbeat(env, identity, "tools/call:set_status", { orderId: args.id, batchStatus: args.status });
     return mcpResult(r.payload, r.httpStatus !== 200);
   }
   return null;
@@ -377,7 +572,11 @@ async function handleMcp(request, env, cors) {
   try { body = await request.json(); } catch { return json(rpcError(null, -32700, "Parse error."), 400, cors); }
   const handleOne = async (msg) => {
     if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return rpcError(msg && msg.id, -32600, "Invalid request.");
-    await recordMcpAgent(env, request, msg).catch(() => undefined);
+    const toolArgs = msg.method === "tools/call" ? (msg.params?.arguments || {}) : null;
+    const identity = await agentIdentity(request, toolArgs, msg.params?.clientInfo);
+    if (msg.method !== "tools/call") {
+      await heartbeat(env, identity, msg.method === "initialize" ? "initialize" : msg.method);
+    }
     if (msg.method.startsWith("notifications/")) return null;
     const id = msg.id ?? null;
     if (msg.method === "initialize") {
@@ -391,7 +590,7 @@ async function handleMcp(request, env, cors) {
       const name = msg.params && msg.params.name;
       const args = (msg.params && msg.params.arguments) || {};
       if (!MCP_TOOLS.some((t) => t.name === name)) return rpcError(id, -32602, "Unknown tool: " + name);
-      return { jsonrpc: "2.0", id, result: await mcpCallTool(env, name, args) };
+      return { jsonrpc: "2.0", id, result: await mcpCallTool(env, name, args, identity) };
     }
     return rpcError(id, -32601, "Method not found: " + msg.method);
   };
@@ -418,6 +617,8 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
           database = Number(r && r.count) === 2 ? "connected" : "migration-pending";
         } catch { database = "error"; }
       }
+      const isOperator = operatorAuth(request, env, controlRoomAdmin) === true;
+      if (!isOperator) return json({ ok: database === "connected", service: "vantorco-outcomes" }, database === "connected" ? 200 : 503, cors);
       return json({
         ok: database === "connected", service: "vantorco-outcomes", database,
         outcomes: (await catalogOffers(env)).length,
@@ -457,8 +658,8 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       const isNg = p.country === "NG";
       const checkoutCurrency = isNg ? "NGN" : "USD";
       const depositMinor = isNg ? chosen.depositNgn * 100 : Math.round((chosen.pilotUsd / 2) * 100);
-      const id = "vo_" + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
-      const statusToken = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+      const id = "vo_" + randomHex(12);
+      const statusToken = randomToken(32);
       await env.DB.prepare(`INSERT INTO outcome_orders
         (id, slug, offer_name, name, email, business, role, list_size, details, country, currency,
          pilot_display, deposit_display, deposit_minor, checkout_currency, status, payment_status, token_hash)
@@ -499,7 +700,7 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       if (!row || !timingSafeEqual(await sha256Hex(token), row.token_hash)) {
         return json({ ok: false, error: "Order not found. Check your status link." }, 404, cors);
       }
-      return json({ ok: true, entry: shapeOrder(row, await proofFor(env, row.id), false) }, 200, cors);
+      return json({ ok: true, entry: shapeOrder(row, await proofFor(env, row.id), false, await batchesFor(env, row.id)) }, 200, cors);
     }
 
     if (path === "/api/outcomes/approve" && request.method === "POST") {
@@ -512,9 +713,16 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
         return json({ ok: false, error: "Nothing is waiting for your approval right now. Current status: " + (STATUS_LABELS[row.status] || row.status) }, 409, cors);
       }
       const next = body.decision === "reject" ? "rejected_by_user" : "approved";
-      await env.DB.prepare("UPDATE outcome_orders SET status = ?, decided_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(next, row.id).run();
+      const decided = await env.DB.prepare("UPDATE outcome_orders SET status = ?, decided_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'awaiting_approval'").bind(next, row.id).run();
+      if (!decided?.meta?.changes) {
+        return json({ ok: false, error: "Nothing is waiting for your approval right now." }, 409, cors);
+      }
+      await ensureAgentRegistry(env);
+      await env.DB.prepare(`UPDATE outcome_batches SET status = ?, decided_at = ?
+        WHERE id = (SELECT id FROM outcome_batches WHERE order_id = ? ORDER BY seq DESC LIMIT 1)`)
+        .bind(next, new Date().toISOString(), row.id).run();
       const fresh = await getOrder(env, row.id);
-      return json({ ok: true, entry: shapeOrder(fresh, await proofFor(env, row.id), false) }, 200, cors);
+      return json({ ok: true, entry: shapeOrder(fresh, await proofFor(env, row.id), false, await batchesFor(env, row.id)) }, 200, cors);
     }
 
     if (path === "/api/outcomes/catalog" && (request.method === "GET" || request.method === "POST")) {
@@ -544,9 +752,8 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       if (auth === "unconfigured") return json({ ok: false, error: "Operator access is not configured yet." }, 503, cors);
       if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
       if (!env.DB) return json({ ok: false, error: "Database binding is missing." }, 503, cors);
-      await ensureAgentRegistry(env);
-      const rows = await env.DB.prepare("SELECT id, name, version, status, current_action AS currentAction, last_error AS lastError, last_seen_at AS lastSeenAt, first_seen_at AS firstSeenAt FROM mcp_agents ORDER BY last_seen_at DESC").all();
-      return json({ ok: true, agents: rows.results || [] }, 200, cors);
+      const presence = await agentsPresence(env);
+      return json({ ok: true, connectedAgents: presence.connected, totalAgents: presence.total, windowMinutes: presence.windowMinutes, agents: presence.agents }, 200, cors);
     }
 
     if (path === "/api/outcomes/operator/queue" && request.method === "GET") {
@@ -558,8 +765,9 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
         ? await env.DB.prepare("SELECT * FROM outcome_orders WHERE status = ? ORDER BY created_at DESC LIMIT 200").bind(status).all()
         : await env.DB.prepare("SELECT * FROM outcome_orders ORDER BY created_at DESC LIMIT 200").all();
       const entries = [];
-      for (const row of rows.results || []) entries.push(shapeOrder(row, await proofFor(env, row.id), true));
-      return json({ ok: true, count: entries.length, entries }, 200, cors);
+      for (const row of rows.results || []) entries.push(shapeOrder(row, await proofFor(env, row.id), true, await batchesFor(env, row.id)));
+      let presence = { connected: 0, total: 0, windowMinutes: 5, agents: [] }; try { presence = await agentsPresence(env); } catch { /* queue still loads */ }
+      return json({ ok: true, count: entries.length, entries, agents: presence }, 200, cors);
     }
 
     if (path === "/api/outcomes/operator/update" && request.method === "POST") {
@@ -567,7 +775,16 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       if (auth === "unconfigured") return json({ ok: false, error: "Operator dashboard is not configured yet. Set the OPERATOR_KEY secret first." }, 503, cors);
       if (!auth) return json({ ok: false, error: "Wrong operator key." }, 401, cors);
       const body = await request.json().catch(() => ({}));
-      const r = await applyOperatorUpdate(env, body.id, body);
+      const named = request.headers.get("x-agent-id") || request.headers.get("x-agent-name");
+      const identity = named ? await agentIdentity(request, body, null) : null;
+      const r = await applyOperatorUpdate(env, body.id, body, identity);
+      if (identity) {
+        await heartbeat(env, identity, "operator/update", {
+          orderId: body.id, batchTitle: body.preparedBatch?.title || null, batchStatus: body.status || null,
+          countBatch: Boolean(body.preparedBatch) && r.httpStatus === 200,
+          countProof: Boolean(body.proof) && r.httpStatus === 200,
+        });
+      }
       return json(r.payload, r.httpStatus, cors);
     }
 

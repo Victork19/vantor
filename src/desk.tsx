@@ -10,7 +10,7 @@ type Invoice = {
   charges: number; paid: number; status: InvoiceStatus; token: string; createdAt: string
 }
 type DeskView = 'overview' | 'invoices' | 'outcomes' | 'agents' | 'catalog' | 'settings'
-type Agent = { id: string; name: string; version?: string; status: string; currentAction?: string; lastError?: string; lastSeenAt: string; firstSeenAt: string }
+type Agent = { id: string; name: string; version?: string; status: string; presence?: 'connected' | 'idle' | 'offline' | 'unknown'; connected?: boolean; secondsAgo?: number | null; currentAction?: string; lastMethod?: string; lastError?: string; lastSeenAt: string; firstSeenAt: string; currentOrderId?: string | null; currentBatchTitle?: string | null; currentBatchStatus?: string | null; batchesPrepared?: number; proofsUploaded?: number; calls?: number }
 type OutcomeEntry = { id: string; offerName: string; business: string; name: string; email: string; status: string; statusLabel: string; pilotDisplay: string; depositDisplay: string; createdAt: string; operatorNote?: string }
 type CatalogOffer = { slug: string; rank: number; name: string; outcome: string; pain?: string; scope?: string; pilotNgn: number; depositNgn: number; pilotUsd: number; active: boolean; bundle?: boolean; subNote?: string }
 
@@ -166,8 +166,17 @@ function OutcomesQueue({ entries, error, onRefresh, onUpdate }: { entries: Outco
 }
 
 function AgentsView({ agents, error, onRefresh }: { agents: Agent[]; error: string; onRefresh: () => Promise<unknown> }) {
-  const live = agents.filter((agent) => Date.now() - new Date(agent.lastSeenAt).getTime() < 120000)
-  return <div className="desk-content"><section className="control-intro agent-intro"><div><p className="desk-kicker">MCP agent network</p><h2>See who is<br /><em>connected.</em></h2><p>Agents announce themselves during MCP initialization. Last-seen, current tool, and connection state are recorded here without inventing activity.</p></div><div className="agent-signal"><span><i /> {live.length} live</span><button className="desk-secondary" onClick={() => void onRefresh()}>Refresh agents</button></div></section>{error && <div className="desk-alert" role="alert">{error}<button onClick={() => void onRefresh()}>Retry</button></div>}<section className="desk-panel"><div className="desk-panel-head"><div><p className="desk-kicker">{agents.length} registered</p><h3>Connected agents</h3></div><span className="desk-table-note">MCP / last seen</span></div>{error ? <div className="desk-empty"><div className="empty-glyph">!</div><h4>Agent registry unavailable.</h4><p>This is a Worker or database issue, not an empty agent network.</p></div> : agents.length ? <div className="agent-list">{agents.map((agent) => { const isLive = Date.now() - new Date(agent.lastSeenAt).getTime() < 120000; return <article className="agent-row" key={agent.id}><span className={`agent-dot ${isLive ? 'live' : ''}`} /><div><h4>{agent.name}</h4><p>{agent.version ? `v${agent.version} · ` : ''}{agent.currentAction || 'Waiting for activity'}</p></div><div className="agent-last"><b>{isLive ? 'Connected' : 'Idle'}</b><span>{dateLabel(agent.lastSeenAt)}</span></div></article>})}</div> : <div className="desk-empty"><div className="empty-glyph">◇</div><h4>No MCP agents registered.</h4><p>When an agent calls initialize, it will appear here with its last-seen status.</p></div>}</section></div>
+  const presenceOf = (agent: Agent) => agent.presence || (Date.now() - new Date(agent.lastSeenAt).getTime() <= 5 * 60000 ? 'connected' : Date.now() - new Date(agent.lastSeenAt).getTime() <= 30 * 60000 ? 'idle' : 'offline')
+  const live = agents.filter((agent) => presenceOf(agent) === 'connected')
+  const seenLabel = (agent: Agent) => {
+    const seconds = agent.secondsAgo ?? Math.max(0, Math.round((Date.now() - new Date(agent.lastSeenAt).getTime()) / 1000))
+    if (!Number.isFinite(seconds)) return 'last seen unknown'
+    if (seconds < 60) return 'seen just now'
+    if (seconds < 3600) return `seen ${Math.round(seconds / 60)} min ago`
+    if (seconds < 86400) return `seen ${Math.round(seconds / 3600)} hr ago`
+    return `seen ${dateLabel(agent.lastSeenAt)}`
+  }
+  return <div className="desk-content"><section className="control-intro agent-intro"><div><p className="desk-kicker">MCP agent network</p><h2>See who is<br /><em>connected.</em></h2><p>Agents heartbeat on every MCP call. Connected means seen in the last 5 minutes, idle up to 30 minutes, then offline. Current order, batch and work counters come from the agent itself.</p></div><div className="agent-signal"><span><i /> {live.length} live</span><button className="desk-secondary" onClick={() => void onRefresh()}>Refresh agents</button></div></section>{error && <div className="desk-alert" role="alert">{error}<button onClick={() => void onRefresh()}>Retry</button></div>}<section className="desk-panel"><div className="desk-panel-head"><div><p className="desk-kicker">{agents.length} registered · {live.length} connected</p><h3>Connected agents</h3></div><span className="desk-table-note">MCP / presence</span></div>{error ? <div className="desk-empty"><div className="empty-glyph">!</div><h4>Agent registry unavailable.</h4><p>This is a Worker or database issue, not an empty agent network.</p></div> : agents.length ? <div className="agent-list">{agents.map((agent) => { const presence = presenceOf(agent); return <article className="agent-row" key={agent.id}><span className={`agent-dot ${presence === 'connected' ? 'live' : ''}`} /><div><h4>{agent.name}</h4><p>{agent.version ? `v${agent.version} · ` : ''}{agent.currentBatchTitle ? `Batch: ${agent.currentBatchTitle}` : agent.currentAction || 'Waiting for activity'}{agent.currentOrderId ? ` · ${agent.currentOrderId}` : ''}</p><p>{agent.batchesPrepared ?? 0} batches prepared · {agent.proofsUploaded ?? 0} proofs uploaded · {agent.calls ?? 0} calls</p></div><div className="agent-last"><b>{presence === 'connected' ? 'Connected' : presence === 'idle' ? 'Idle' : 'Offline'}</b><span>{seenLabel(agent)}</span></div></article> })}</div> : <div className="desk-empty"><div className="empty-glyph">◇</div><h4>No MCP agents registered.</h4><p>When an agent connects over MCP and heartbeats, it will appear here with its presence and current batch.</p></div>}</section></div>
 }
 
 function CatalogView({ offers, onSaved }: { offers: CatalogOffer[]; onSaved: () => Promise<void> }) {
@@ -214,11 +223,15 @@ async function startBachsCheckout(tokenValue: string) {
   }
 }
 
+type DeskSettings = { businessName: string; businessEmail: string; businessAddress: string; invoicePrefix: string; defaultCurrency: string; paymentTerms: string; defaultNotes: string }
 function Settings() {
   const [health, setHealth] = useState<{ database?: string; bachs?: string } | null>(null)
   const [healthError, setHealthError] = useState('')
+  const [settings, setSettings] = useState<DeskSettings>({ businessName: 'VANTORCO', businessEmail: '', businessAddress: '', invoicePrefix: 'VCO', defaultCurrency: 'NGN', paymentTerms: '14 days', defaultNotes: '' })
+  const [settingsState, setSettingsState] = useState<'loading' | 'ready' | 'saving' | 'saved' | 'error'>('loading')
+  const [settingsError, setSettingsError] = useState('')
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/health`)
+    fetch(`${API_BASE_URL}/api/health`, { credentials: 'include' })
       .then(async (response) => {
         const contentType = response.headers.get('content-type') || ''
         if (!contentType.includes('application/json')) throw new Error(`Health endpoint returned ${response.status} ${response.statusText || 'an unexpected response'}`)
@@ -227,8 +240,24 @@ function Settings() {
         if (!response.ok) setHealthError(`Worker health check returned ${response.status}`)
       })
       .catch((error: Error) => setHealthError(error.message || 'Health endpoint could not be reached'))
+    deskApi('/api/settings')
+      .then((payload) => { if (payload.settings) setSettings(payload.settings); setSettingsState('ready') })
+      .catch((error: Error) => { setSettingsState('error'); setSettingsError(error.message || 'Settings could not be loaded.') })
   }, [])
+  const update = (key: keyof DeskSettings, value: string) => { setSettings((current) => ({ ...current, [key]: value })); setSettingsState('ready'); setSettingsError('') }
+  const save = async () => {
+    setSettingsState('saving'); setSettingsError('')
+    try {
+      const payload = await deskApi('/api/settings', { method: 'PUT', body: JSON.stringify(settings) })
+      if (payload.settings) setSettings(payload.settings)
+      setSettingsState('saved')
+    } catch (error) {
+      setSettingsState('error')
+      setSettingsError(error instanceof Error ? error.message : 'Settings could not be saved.')
+    }
+  }
   const bachsReady = health?.bachs === 'configured'
   const databaseReady = health?.database === 'connected'
-  return <div className="desk-content settings-content"><section className="settings-intro"><p className="desk-kicker">Business profile</p><h2>Make the invoice<br /><em>feel like Vantor.</em></h2><p>These settings will shape every invoice you issue. Connect the production backend before entering live business information.</p></section><section className="desk-panel settings-panel"><div className="settings-section"><h3>Business identity</h3><p>Shown to clients on public invoices.</p><div className="form-grid"><label>Business name<input defaultValue="VANTORCO" /></label><label>Business email<input defaultValue="bigvik.dev@gmail.com" /></label><label className="span-2">Business address<textarea rows={3} placeholder="Your registered business address" /></label></div></div><div className="settings-section"><h3>Invoice preferences</h3><p>Defaults for new invoices.</p><div className="form-grid"><label>Invoice prefix<input defaultValue="VCO" /></label><label>Default currency<select defaultValue="NGN"><option>NGN — Nigerian Naira</option><option>USD — US Dollar</option><option>GBP — Pound Sterling</option></select></label><label>Payment terms<input defaultValue="14 days" /></label><label>Default notes<input placeholder="A short thank-you or payment note" /></label></div></div><div className="provider-note"><span className={bachsReady ? 'provider-ok' : ''}>◉</span><div><strong>Payment provider</strong><p>{healthError || (health ? bachsReady ? 'Bachs is connected and ready for checkout.' : 'The Worker cannot see BACHS_API_KEY in this environment.' : 'Checking the Worker configuration…')}</p><p className="provider-detail">D1: {databaseReady ? 'connected' : health ? health.database || 'unavailable' : healthError ? 'unreachable' : 'checking'} · Bachs: {bachsReady ? 'configured' : health ? 'not configured' : healthError ? 'unreachable' : 'checking'}</p></div><span className={`status ${bachsReady ? 'status-paid' : healthError ? 'status-overdue' : 'status-draft'}`}>{bachsReady ? 'Configured' : healthError ? 'Unavailable' : 'Checking'}</span></div></section></div>
+  const busy = settingsState === 'loading' || settingsState === 'saving'
+  return <div className="desk-content settings-content"><section className="settings-intro"><p className="desk-kicker">Business profile</p><h2>Make the invoice<br /><em>feel like Vantor.</em></h2><p>Keep your business details and invoice preferences in one place. Changes are saved to your Desk database when you press Save settings.</p></section><section className="desk-panel settings-panel"><div className="settings-section"><h3>Business identity</h3><p>Your saved business details.</p><div className="form-grid"><label>Business name<input value={settings.businessName} onChange={(e) => update('businessName', e.target.value)} disabled={busy} /></label><label>Business email<input type="email" value={settings.businessEmail} onChange={(e) => update('businessEmail', e.target.value)} disabled={busy} placeholder="you@business.com" /></label><label className="span-2">Business address<textarea rows={3} value={settings.businessAddress} onChange={(e) => update('businessAddress', e.target.value)} disabled={busy} placeholder="Your business address" /></label></div></div><div className="settings-section"><h3>Invoice preferences</h3><p>Your saved preferences for issuing invoices.</p><div className="form-grid"><label>Invoice prefix<input value={settings.invoicePrefix} onChange={(e) => update('invoicePrefix', e.target.value)} disabled={busy} /></label><label>Default currency<select value={settings.defaultCurrency} onChange={(e) => update('defaultCurrency', e.target.value)} disabled={busy}><option value="NGN">NGN — Nigerian Naira</option><option value="USD">USD — US Dollar</option><option value="GBP">GBP — Pound Sterling</option></select></label><label>Payment terms<input value={settings.paymentTerms} onChange={(e) => update('paymentTerms', e.target.value)} disabled={busy} /></label><label>Default notes<input value={settings.defaultNotes} onChange={(e) => update('defaultNotes', e.target.value)} disabled={busy} placeholder="A short thank-you or payment note" /></label></div></div>{settingsError && <p className="form-error" role="alert">{settingsError}</p>}<div className="settings-actions"><span>{settingsState === 'loading' ? 'Loading saved settings…' : settingsState === 'saved' ? 'Settings saved.' : 'Unsaved changes stay on this screen until you save.'}</span><button className="desk-primary" onClick={() => void save()} disabled={busy}>{settingsState === 'saving' ? 'Saving…' : 'Save settings'}</button></div><div className="provider-note"><span className={bachsReady ? 'provider-ok' : ''}>◉</span><div><strong>Payment provider</strong><p>{healthError || (health ? bachsReady ? 'Bachs is connected and ready for checkout.' : 'The Worker cannot see BACHS_API_KEY in this environment.' : 'Checking the Worker configuration…')}</p><p className="provider-detail">D1: {databaseReady ? 'connected' : health ? health.database || 'unavailable' : healthError ? 'unreachable' : 'checking'} · Bachs: {bachsReady ? 'configured' : health ? 'not configured' : healthError ? 'unreachable' : 'checking'}</p></div><span className={`status ${bachsReady ? 'status-paid' : healthError ? 'status-overdue' : 'status-draft'}`}>{bachsReady ? 'Configured' : healthError ? 'Unavailable' : 'Checking'}</span></div></section></div>
 }

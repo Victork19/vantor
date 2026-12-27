@@ -28,7 +28,7 @@ Marketplace buyers never get a desk invoice. Flow:
 
 ## Routes
 
-- `GET /api/outcomes/health` database, checkout, operator and MCP state.
+- `GET /api/outcomes/health` public ok check; database, checkout, operator and MCP detail only with operator auth or an admin session.
 - `GET /api/outcomes/locale` country currency pricing.
 - `GET /api/outcomes/offers` offers with localised prices.
 - `POST /api/outcomes/checkout` intake plus deposit checkout.
@@ -41,21 +41,32 @@ Marketplace buyers never get a desk invoice. Flow:
 - `POST /mcp` operator MCP, `OPERATOR_KEY` Bearer or `x-operator-key`.
 
 Approval gate is enforced in `worker/outcomes.js` shared by dashboard and
-MCP: no delivery or proof before buyer approval, no re-prepare after buyer
-decision, no work before verified deposit.
+MCP: no delivery or proof before buyer approval, no work before verified
+deposit, and batches never overlap. Each `prepare_batch` records an
+`outcome_batches` row with the next sequence number; the buyer approves or
+rejects that batch, proof closes it, and only then can the next batch be
+prepared. Operator updates cannot set buyer decisions or payment states.
 
 ## Unified Control Room
 
 Desk and Outcomes share one authenticated workspace at `/desk`. The sidebar
 contains invoices, the Outcomes queue, connected MCP agents, and settings.
-MCP agents register on `initialize` and appear in the Agents view with their
-last-seen time and current tool. The agent registry is stored in D1 by
-`migrations/0006_control_room_agents.sql`.
+MCP agents heartbeat on every authenticated MCP call and appear in the
+Agents view with presence (connected within 5 minutes, idle to 30, then
+offline, computed on read so stale agents expire), current order and batch,
+and batches/proofs counters. The registry is stored in D1 by
+`migrations/0006_control_room_agents.sql`, extended with presence columns,
+batch history and login throttling by
+`migrations/0008_agent_presence_batches_login_throttle.sql`. The Worker
+lazy-creates the batch table and heartbeats into the older agent columns
+until 0008 runs, so deploying the Worker before the migration degrades
+presence detail instead of breaking work. Agents should pass the same `agent_id` on every call
+for a durable named presence.
 
 ## MCP tools
 
 `list_outcomes`, `queue_list`, `queue_get`, `prepare_batch`, `upload_proof`,
-`set_status`. Connect the operator agent to `<VITE_API_BASE_URL>/mcp` on the existing desk Worker
+`set_status`, `agent_heartbeat`, `agents_list`. Connect the operator agent to `<VITE_API_BASE_URL>/mcp` on the existing desk Worker
 with `Authorization: Bearer <OPERATOR_KEY>`. MCP runs the queue, batch
 preparation and proof. It never creates invoices or checkout sessions.
 

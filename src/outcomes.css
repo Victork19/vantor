@@ -14,3 +14,113 @@
 .outcome-card-cta{display:inline-flex;align-items:center;justify-content:space-between;gap:18px;width:max-content;min-width:170px;margin-top:24px;padding:11px 13px;border:1px solid currentColor;background:transparent;color:var(--ink);font:10px var(--mono);letter-spacing:.07em;text-transform:uppercase;transition:background .2s ease,color .2s ease,transform .2s ease}.outcome-card-cta .outcome-arrow{margin-left:0}.outcome-card:hover .outcome-card-cta,.outcome-card:focus-visible .outcome-card-cta{background:var(--ink);color:var(--paper);transform:translateX(3px)}.outcome-card.bundle .outcome-card-cta{color:var(--acid);border-color:var(--acid)}.outcome-card.bundle:hover .outcome-card-cta,.outcome-card.bundle:focus-visible .outcome-card-cta{background:var(--acid);color:var(--ink)}
 @media(max-width:620px){.outcome-card-pain{font-size:13px!important}.outcome-card-meta{margin-top:28px}}
 
+
+/* ============================================================
+   Calm layer, 27 Dec 2026. Simplified paper hero, sticky quiet
+   nav, static three-step how-it-works (pinned horizontal rail
+   removed), cards on paper with acid used as accent only.
+   ============================================================ */
+.outcomes-shell { overflow: visible; }
+.outcomes-shell .outcomes-nav {
+  position: sticky; top: 0; z-index: 20;
+  padding: 18px clamp(22px, 5vw, 80px);
+  background: rgba(247,244,237,.86); color: var(--ink);
+  backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px);
+  border-bottom: 1px solid rgba(23,25,23,.08);
+}
+.outcomes-shell .outcomes-nav .brand,
+.outcomes-shell .outcomes-nav .nav-links a,
+.outcomes-shell .outcomes-nav .nav-cta { color: var(--ink); }
+.outcomes-shell .outcomes-nav .nav-cta:hover { color: var(--paper); }
+
+/* Hero: one idea, centred, whitespace doing the work. */
+.outcome-hero {
+  min-height: 0; display: block;
+  padding: clamp(84px, 13vh, 140px) clamp(22px, 8vw, 132px) clamp(72px, 10vh, 110px);
+  background: var(--paper); color: var(--ink);
+}
+.outcome-hero:before { content: none; }
+.outcome-hero-copy { max-width: 880px; margin: 0 auto; text-align: center; }
+.outcome-hero .eyebrow { color: var(--muted); }
+.outcome-hero h1 { max-width: none; font-size: clamp(52px, 7.5vw, 100px); line-height: .96; letter-spacing: -.06em; }
+.outcome-hero h1 em {
+  color: var(--ink); font-style: normal; padding: 0 .08em;
+  background: linear-gradient(transparent 64%, var(--acid) 64%);
+}
+.outcome-lede { max-width: 620px; margin: 34px auto 38px; color: var(--muted); font-size: 19px; line-height: 1.55; }
+.outcome-actions { justify-content: center; gap: 30px; }
+.outcome-hero-points {
+  display: flex; justify-content: center; gap: clamp(20px, 5vw, 64px); flex-wrap: wrap;
+  margin: 68px 0 0; padding: 26px 0 0; list-style: none;
+  border-top: 1px solid var(--line);
+  font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+}
+
+/* Catalog: paper ground, hairline cards, acid reserved for priority. */
+.outcome-catalog { padding: clamp(84px, 11vw, 140px) clamp(22px, 8vw, 132px); background: var(--paper); }
+.outcome-section-head h2, .outcome-how-head h2, .outcome-guardrail h2 {
+  font-size: clamp(40px, 5vw, 68px); line-height: 1; letter-spacing: -.05em;
+}
+.outcome-section-head h2 em, .outcome-how-head h2 em { color: var(--muted); }
+.outcome-section-head > p { max-width: 380px; color: var(--muted); font-size: 17px; line-height: 1.55; }
+.outcome-grid { gap: 18px; margin-top: 64px; border-top: 0; }
+.outcome-card {
+  min-height: 340px; padding: 32px; border: 1px solid var(--line); border-radius: 24px;
+  background: #fbf9f3; transition: transform .25s ease, border-color .25s ease, background .25s ease;
+}
+.outcome-card:nth-child(even) { border-right: 1px solid var(--line); }
+.outcome-card:hover { background: #fbf9f3; padding-left: 32px; transform: translateY(-3px); border-color: rgba(23,25,23,.45); }
+.outcome-card.priority { background: rgba(217,255,88,.32); border-color: rgba(23,25,23,.2); }
+.outcome-card.priority:hover { background: rgba(217,255,88,.42); }
+.outcome-card.bundle { background: var(--ink); border-color: var(--ink); min-height: 300px; }
+.outcome-card.bundle:hover { background: var(--ink); }
+.outcome-card h3 { font-size: clamp(28px, 3vw, 42px); margin-top: 24px; }
+.outcome-card-cta { border-radius: 999px; padding: 11px 18px; font: 500 13px var(--sans); letter-spacing: 0; text-transform: none; }
+
+/* How it works: static steps, normal vertical scroll, nothing pinned. */
+.outcome-how { padding: clamp(84px, 11vw, 140px) clamp(22px, 8vw, 132px); background: #efece3; }
+.outcome-how-head { max-width: 760px; }
+.outcome-how-head > p { max-width: 520px; margin-top: 28px; color: var(--muted); font-size: 18px; line-height: 1.55; }
+.outcome-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(28px, 5vw, 72px); margin-top: 72px; }
+.outcome-step { border-top: 2px solid var(--ink); padding-top: 28px; }
+.outcome-step .stage-number {
+  display: inline-block; padding: 5px 11px; border-radius: 999px; background: var(--acid);
+  font: 500 11px var(--mono); letter-spacing: .1em;
+}
+.outcome-step h3 { margin: 22px 0 12px; font-size: clamp(26px, 2.6vw, 36px); line-height: 1.02; letter-spacing: -.045em; font-weight: 500; }
+.outcome-step p { max-width: 360px; margin: 0; color: var(--muted); font-size: 17px; line-height: 1.55; }
+
+/* Guardrail: one ink band, plainly stated. */
+.outcome-guardrail { padding: clamp(84px, 11vw, 140px) clamp(22px, 8vw, 132px); background: var(--ink); color: var(--paper); }
+.outcome-guardrail .eyebrow { color: #a6a89b; }
+.outcome-guardrail h2 em { color: var(--acid); }
+.outcome-guardrail > p { max-width: 420px; color: #b6b8ae; font-size: 17px; line-height: 1.6; }
+
+/* Detail, start, status, operator pages sit under the sticky nav. */
+.outcome-page { padding-top: clamp(56px, 8vw, 90px); }
+.outcome-detail-head { margin-top: 48px; }
+.outcome-detail-head h1, .start-head h1 { font-size: clamp(44px, 6vw, 80px); line-height: .98; letter-spacing: -.055em; }
+.outcome-detail-head h1 em, .start-head h1 em { color: var(--muted); }
+.outcome-buybox { border-radius: 24px; top: 104px; }
+.outcomes-footer { font: 500 12px var(--sans); letter-spacing: 0; }
+.outcomes-footer > span { font: 500 11px var(--mono); letter-spacing: .1em; }
+
+@media (max-width: 900px) {
+  .outcome-steps { grid-template-columns: 1fr; gap: 44px; margin-top: 56px; }
+}
+@media (max-width: 620px) {
+  .outcomes-shell .outcomes-nav { padding: 14px 22px; gap: 18px; }
+  .outcomes-shell .outcomes-nav .nav-links { display: flex; gap: 18px; font-size: 13px; }
+  .outcomes-shell .outcomes-nav .nav-links a:nth-child(2),
+  .outcomes-shell .outcomes-nav .nav-links a:nth-child(3) { display: none; }
+  .outcomes-shell .outcomes-nav .nav-cta { display: none; }
+  .outcome-hero { padding: 72px 22px 64px; }
+  .outcome-lede { font-size: 17px; }
+  .outcome-actions { flex-direction: row; align-items: center; gap: 22px; }
+  .outcome-hero-points { flex-direction: column; align-items: center; gap: 12px; margin-top: 52px; }
+  .outcome-catalog, .outcome-how, .outcome-guardrail { padding: 80px 22px; }
+  .outcome-grid { margin-top: 48px; }
+  .outcome-card { min-height: 0; padding: 28px; margin-bottom: 18px; }
+  .outcome-card:hover { padding-left: 28px; }
+  .outcome-page { padding-top: 48px; }
+}

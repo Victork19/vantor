@@ -53,6 +53,56 @@ async function verifyPassword(password, env) {
     return equal(actual, expected)
   } catch { return false }
 }
+// Login throttle: 10 failures per IP+email in 15 minutes locks that pair
+// for 15 minutes. State lives in login_throttle (migration 0008) keyed by
+// SHA-256(IP|email), never raw values. If the table is missing (Worker
+// deployed before the migration) an in-memory map for this isolate is
+// used instead, so throttling degrades instead of locking the admin out.
+const LOGIN_MAX_FAILURES = 10
+const LOGIN_WINDOW_MS = 15 * 60 * 1000
+const loginMemory = new Map()
+async function loginThrottleKey(request, submittedEmail) {
+  const ip = request.headers.get('cf-connecting-ip') || (request.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'unknown'
+  return sha256(`${ip}|${submittedEmail}`)
+}
+async function loginRetryAfterSeconds(env, keyHash) {
+  const now = Date.now()
+  try {
+    if (env.DB) {
+      const row = await env.DB.prepare('SELECT locked_until FROM login_throttle WHERE key_hash = ?').bind(keyHash).first()
+      const lockedUntil = row?.locked_until ? Date.parse(row.locked_until) : 0
+      return lockedUntil > now ? Math.ceil((lockedUntil - now) / 1000) : 0
+    }
+  } catch { /* table missing: fall through to memory */ }
+  const entry = loginMemory.get(keyHash)
+  return entry && entry.lockedUntil > now ? Math.ceil((entry.lockedUntil - now) / 1000) : 0
+}
+async function recordLoginFailure(env, keyHash) {
+  const now = Date.now()
+  try {
+    if (env.DB) {
+      const row = await env.DB.prepare('SELECT failures, window_started_at FROM login_throttle WHERE key_hash = ?').bind(keyHash).first()
+      const windowStart = row?.window_started_at ? Date.parse(row.window_started_at) : 0
+      const inWindow = windowStart && now - windowStart < LOGIN_WINDOW_MS
+      const failures = (inWindow ? Number(row.failures || 0) : 0) + 1
+      const started = new Date(inWindow ? windowStart : now).toISOString()
+      const lockedUntil = failures >= LOGIN_MAX_FAILURES ? new Date(now + LOGIN_WINDOW_MS).toISOString() : null
+      await env.DB.prepare(`INSERT INTO login_throttle (key_hash, failures, window_started_at, locked_until, updated_at)
+        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(key_hash) DO UPDATE SET failures = excluded.failures, window_started_at = excluded.window_started_at, locked_until = excluded.locked_until, updated_at = CURRENT_TIMESTAMP`)
+        .bind(keyHash, failures, started, lockedUntil).run()
+      return
+    }
+  } catch { /* table missing: fall through to memory */ }
+  const entry = loginMemory.get(keyHash)
+  const inWindow = entry && now - entry.windowStart < LOGIN_WINDOW_MS
+  const failures = (inWindow ? entry.failures : 0) + 1
+  loginMemory.set(keyHash, { failures, windowStart: inWindow ? entry.windowStart : now, lockedUntil: failures >= LOGIN_MAX_FAILURES ? now + LOGIN_WINDOW_MS : 0 })
+}
+async function clearLoginFailures(env, keyHash) {
+  loginMemory.delete(keyHash)
+  try { if (env.DB) await env.DB.prepare('DELETE FROM login_throttle WHERE key_hash = ?').bind(keyHash).run() } catch { /* missing table is fine */ }
+}
 async function getPublicInvoice(env, rawToken) {
   if (!env.DB || !rawToken) return null
   const hash = await sha256(rawToken)
@@ -62,8 +112,26 @@ async function getPublicInvoice(env, rawToken) {
   const paid = await env.DB.prepare("SELECT COALESCE(SUM(amount_minor), 0) AS paid FROM payments WHERE invoice_id = ? AND status = 'Successful'").bind(invoice.id).first()
   return { ...invoice, items: items.results, paid_minor: Number(paid?.paid || 0) }
 }
+// Public invoice response is a whitelist. Internal ids, the public token
+// and its hash, client record fields and operator notes never leave here.
+function shapePublicInvoice(invoice) {
+  return {
+    invoice_number: invoice.invoice_number, status: invoice.status,
+    client_name: invoice.client_name, client_email: invoice.client_email,
+    title: invoice.title, description: invoice.description,
+    issue_date: invoice.issue_date, due_date: invoice.due_date, currency: invoice.currency,
+    subtotal_minor: Number(invoice.subtotal_minor), discount_minor: Number(invoice.discount_minor),
+    tax_minor: Number(invoice.tax_minor), charges_minor: Number(invoice.charges_minor),
+    total_minor: Number(invoice.total_minor), paid_minor: Number(invoice.paid_minor || 0),
+    created_at: invoice.created_at,
+    items: (invoice.items || []).map((item) => ({
+      name: item.name, description: item.description, quantity: item.quantity,
+      unit_price_minor: Number(item.unit_price_minor), line_total_minor: Number(item.line_total_minor),
+    })),
+  }
+}
 async function checkout(request, env, origin) {
-  const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-operator-key', Vary: 'Origin' }
+  const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-operator-key', Vary: 'Origin' }
   if (!env.DB || !env.BACHS_API_KEY) return json({ error: 'Payment provider is not configured' }, 503, cors)
   const body = await request.json().catch(() => null); const invoice = await getPublicInvoice(env, body?.token)
   if (!invoice || invoice.status === 'Draft' || invoice.status === 'Cancelled') return json({ error: 'Invoice is not payable' }, 400, cors)
@@ -72,8 +140,7 @@ async function checkout(request, env, origin) {
   const response = await fetch('https://api.bachs.io/v1/checkout-sessions', { method: 'POST', headers: { Authorization: `Bearer ${env.BACHS_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ pricing: { currency: invoice.currency, amount: moneyString(amount) }, customer: invoice.client_email ? { email: invoice.client_email, name: invoice.client_name } : undefined, reference, metadata: { invoice_id: invoice.id }, success_url: `${origin}/invoice/${encodeURIComponent(body.token)}?checkout_id={CHECKOUT_ID}`, cancel_url: `${origin}/invoice/${encodeURIComponent(body.token)}` }) })
   const result = await response.json().catch(() => ({})); const checkoutUrl = result.checkout_url || result.checkoutUrl; const checkoutId = result.checkout_id || result.checkoutId
   if (!response.ok || !checkoutUrl) {
-    const providerMessage = result.error?.message || result.message || result.detail || `Provider returned HTTP ${response.status}`
-    return json({ error: `Bachs checkout could not be created [${buildVersion}]: ${providerMessage}` }, 502, cors)
+    return json({ error: 'Checkout could not be created. Please try again, or contact us if it keeps failing.' }, 502, cors)
   }
   await env.DB.prepare('INSERT INTO payments (id, invoice_id, payment_reference, provider_reference, provider, amount_minor, currency, status, provider_metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id(), invoice.id, reference, checkoutId || null, 'bachs', amount, invoice.currency, 'Pending', JSON.stringify(result)).run()
   return json({ checkout_url: checkoutUrl, checkout_id: checkoutId }, 200, cors)
@@ -86,11 +153,12 @@ async function validWebhook(request, raw, env) {
 }
 async function bachsWebhook(request, env) {
   const raw = await request.text(); if (!await validWebhook(request, raw, env)) return new Response('Invalid signature', { status: 400 })
-  const body = JSON.parse(raw); const event = body.data || {}; if (!env.DB || !body.id) return new Response('Accepted', { status: 200 })
+  let body; try { body = JSON.parse(raw) } catch { return new Response('Invalid payload', { status: 400 }) }
+  const event = body.data || {}; if (!env.DB || !body.id) return new Response('Accepted', { status: 200 })
   try { await env.DB.prepare('INSERT INTO payment_events (id, provider_event_id, event_type, payload_json, verified) VALUES (?, ?, ?, ?, 1)').bind(id(), body.id, body.type || 'unknown', JSON.stringify(body)).run() } catch { return new Response('Accepted', { status: 200 }) }
   await outcomesPaymentEvent(env, body, event)
   const payment = await env.DB.prepare('SELECT * FROM payments WHERE provider_reference = ? OR payment_reference = ?').bind(event.checkout_id || '', event.reference || '').first(); if (!payment) return new Response('Accepted', { status: 200 })
-  if (body.type === 'collection.succeeded' && event.status === 'SUCCEEDED' && Number(event.amount) * 100 === Number(payment.amount_minor) && event.currency === payment.currency) await env.DB.prepare("UPDATE payments SET status = 'Successful', successful_at = CURRENT_TIMESTAMP WHERE id = ?").bind(payment.id).run()
+  if (body.type === 'collection.succeeded' && event.status === 'SUCCEEDED' && Math.round(Number(event.amount) * 100) === Number(payment.amount_minor) && event.currency === payment.currency) await env.DB.prepare("UPDATE payments SET status = 'Successful', successful_at = CURRENT_TIMESTAMP WHERE id = ?").bind(payment.id).run()
   if (body.type === 'collection.failed') await env.DB.prepare("UPDATE payments SET status = 'Failed', failed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Pending'").bind(payment.id).run()
   return new Response('Accepted', { status: 200 })
 }
@@ -127,28 +195,77 @@ async function publicLink(request, env, invoiceId) {
   return json({ token: rawToken })
 }
 
+function shapeSettings(row) {
+  return {
+    businessName: row?.business_name || 'VANTORCO', businessEmail: row?.email || '',
+    businessAddress: row?.address || '', invoicePrefix: row?.invoice_prefix || 'VCO',
+    defaultCurrency: row?.default_currency || 'NGN', paymentTerms: row?.payment_terms || '14 days',
+    defaultNotes: row?.default_notes || '',
+  }
+}
+async function getSettings(request, env, cors) {
+  const error = await adminOnly(request, env); if (error) return error
+  if (!env.DB) return json({ error: 'Database binding is missing.' }, 503, cors)
+  const row = await env.DB.prepare('SELECT * FROM business_settings WHERE id = 1').first()
+  return json({ ok: true, settings: shapeSettings(row) }, 200, cors)
+}
+async function saveSettings(request, env, cors) {
+  const error = await adminOnly(request, env); if (error) return error
+  if (!env.DB) return json({ error: 'Database binding is missing.' }, 503, cors)
+  const body = await request.json().catch(() => null)
+  if (!body || typeof body !== 'object') return json({ error: 'Settings payload is required.' }, 400, cors)
+  const settings = {
+    businessName: String(body.businessName || '').trim().slice(0, 120),
+    businessEmail: String(body.businessEmail || '').trim().toLowerCase().slice(0, 200),
+    businessAddress: String(body.businessAddress || '').trim().slice(0, 500),
+    invoicePrefix: String(body.invoicePrefix || '').trim().toUpperCase(),
+    defaultCurrency: String(body.defaultCurrency || '').trim().toUpperCase(),
+    paymentTerms: String(body.paymentTerms || '').trim().slice(0, 60) || '14 days',
+    defaultNotes: String(body.defaultNotes || '').trim().slice(0, 500),
+  }
+  if (!settings.businessName) return json({ error: 'Business name is required.' }, 400, cors)
+  if (settings.businessEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(settings.businessEmail)) return json({ error: 'Business email does not look valid.' }, 400, cors)
+  if (!/^[A-Z0-9-]{1,12}$/.test(settings.invoicePrefix)) return json({ error: 'Invoice prefix must be 1 to 12 letters, numbers or hyphens.' }, 400, cors)
+  if (!/^[A-Z]{3}$/.test(settings.defaultCurrency)) return json({ error: 'Default currency must be a 3 letter code.' }, 400, cors)
+  await env.DB.prepare(`INSERT INTO business_settings (id, business_name, email, address, invoice_prefix, default_currency, payment_terms, default_notes, updated_at)
+    VALUES (1, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(id) DO UPDATE SET business_name = excluded.business_name, email = excluded.email, address = excluded.address,
+      invoice_prefix = excluded.invoice_prefix, default_currency = excluded.default_currency,
+      payment_terms = excluded.payment_terms, default_notes = excluded.default_notes, updated_at = CURRENT_TIMESTAMP`)
+    .bind(settings.businessName, settings.businessEmail || null, settings.businessAddress || null, settings.invoicePrefix, settings.defaultCurrency, settings.paymentTerms, settings.defaultNotes || null).run()
+  return json({ ok: true, settings }, 200, cors)
+}
+
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url); const origin = env.FRONTEND_ORIGIN || '*'; const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-operator-key', Vary: 'Origin' }
+    const url = new URL(request.url); const origin = env.FRONTEND_ORIGIN || '*'; const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-operator-key', Vary: 'Origin' }
     if (request.method === 'OPTIONS' && (url.pathname.startsWith('/api/') || url.pathname === '/mcp')) return new Response(null, { status: 204, headers: cors })
-    if (url.pathname === '/api/health' && request.method === 'GET') { const response = { worker: 'ok', version: buildVersion, database: 'missing', bachs: env.BACHS_API_KEY ? 'configured' : 'missing' }; if (env.DB) { try { const result = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('invoices','payments','payment_events')").first(); response.database = Number(result?.count || 0) === 3 ? 'connected' : 'incomplete' } catch { response.database = 'error' } } return json(response, response.database === 'connected' && response.bachs === 'configured' ? 200 : 503, cors) }
-    if (url.pathname === '/api/auth/status' && request.method === 'GET') return json({ emailConfigured: Boolean(configuredValue(env.ADMIN_EMAIL)), configuredEmail: configuredValue(env.ADMIN_EMAIL).toLowerCase() || null, passwordConfigured: Boolean(configuredValue(env.ADMIN_PASSWORD)), passwordHashConfigured: passwordHashLooksValid(env), authMethod: configuredValue(env.ADMIN_PASSWORD) ? 'ADMIN_PASSWORD' : 'ADMIN_PASSWORD_HASH', sessionSecretConfigured: Boolean(configuredValue(env.SESSION_SECRET)), version: buildVersion }, 200, cors)
+    if (url.pathname === '/api/health' && request.method === 'GET') { const detail = { worker: 'ok', version: buildVersion, database: 'missing', bachs: env.BACHS_API_KEY ? 'configured' : 'missing' }; if (env.DB) { try { const result = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('invoices','payments','payment_events')").first(); detail.database = Number(result?.count || 0) === 3 ? 'connected' : 'incomplete' } catch { detail.database = 'error' } } const healthy = detail.database === 'connected' && detail.bachs === 'configured'; const isAdmin = Boolean(await sessionFor(request, env)); return json(isAdmin ? { ok: healthy, ...detail } : { ok: healthy, version: buildVersion }, healthy ? 200 : 503, cors) }
+    if (url.pathname === '/api/auth/status' && request.method === 'GET') return json({ ok: true, configured: Boolean(configuredValue(env.ADMIN_EMAIL) && configuredValue(env.SESSION_SECRET) && adminPasswordConfigured(env)) }, 200, cors)
     if (url.pathname === '/api/auth/login' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}))
       const configuredEmail = configuredValue(env.ADMIN_EMAIL).toLowerCase()
       const submittedEmail = String(body.email || '').trim().toLowerCase()
       if (!configuredEmail || !configuredValue(env.SESSION_SECRET) || !adminPasswordConfigured(env)) return json({ error: 'Administrator authentication is not configured correctly' }, 503, cors)
-      if (submittedEmail !== configuredEmail || !await verifyPassword(String(body.password ?? ''), env)) return json({ error: 'Invalid credentials' }, 401, cors)
+      const throttleKey = await loginThrottleKey(request, submittedEmail)
+      const retryAfter = await loginRetryAfterSeconds(env, throttleKey)
+      if (retryAfter > 0) return json({ error: 'Too many failed sign-in attempts. Try again later.' }, 429, { ...cors, 'Retry-After': String(retryAfter) })
+      const emailMatches = equal(submittedEmail, configuredEmail)
+      const passwordMatches = await verifyPassword(String(body.password ?? ''), env)
+      if (!emailMatches || !passwordMatches) { await recordLoginFailure(env, throttleKey); return json({ error: 'Invalid credentials' }, 401, cors) }
+      await clearLoginFailures(env, throttleKey)
       const maxAge = sessionLifetimeSeconds(env)
-      const payload = b64(bytes(JSON.stringify({ email: configuredEmail, exp: Date.now() + maxAge * 1000 })))
+      const payload = b64(bytes(JSON.stringify({ sub: 'admin', exp: Date.now() + maxAge * 1000 })))
       const signature = await hmac(payload, env.SESSION_SECRET)
       return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=${payload}.${signature}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${maxAge}` })
     }
     if (url.pathname === '/api/auth/logout' && request.method === 'POST') return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0` })
     if (url.pathname === '/api/auth/me' && request.method === 'GET') return json({ authenticated: Boolean(await sessionFor(request, env)) }, 200, cors)
-    if (url.pathname.startsWith('/api/public/invoices/') && request.method === 'GET') { const invoice = await getPublicInvoice(env, decodeURIComponent(url.pathname.split('/').pop() || '')); return invoice ? json(invoice, 200, cors) : json({ error: 'Invoice not found' }, 404, cors) }
+    if (url.pathname.startsWith('/api/public/invoices/') && request.method === 'GET') { const invoice = await getPublicInvoice(env, decodeURIComponent(url.pathname.split('/').pop() || '')); return invoice && invoice.status !== 'Draft' && invoice.status !== 'Cancelled' ? json(shapePublicInvoice(invoice), 200, cors) : json({ error: 'Invoice not found' }, 404, cors) }
     if (url.pathname === '/api/payments/checkout' && request.method === 'POST') return checkout(request, env, origin)
     if (url.pathname === '/api/webhooks/bachs' && request.method === 'POST') return bachsWebhook(request, env)
+    if (url.pathname === '/api/settings' && request.method === 'GET') return getSettings(request, env, cors)
+    if (url.pathname === '/api/settings' && request.method === 'PUT') return saveSettings(request, env, cors)
     if (url.pathname === '/api/invoices' && request.method === 'GET') { const error = await adminOnly(request, env); return error || json(await listInvoices(env), 200, cors) }
     if (url.pathname === '/api/invoices' && request.method === 'POST') { const error = await adminOnly(request, env); return error || createInvoice(request, env) }
     if (url.pathname.match(/^\/api\/invoices\/[^/]+\/public-link$/) && request.method === 'POST') return publicLink(request, env, url.pathname.split('/')[3])
