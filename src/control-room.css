@@ -382,3 +382,15 @@
 @media (prefers-reduced-motion: reduce) {
   .desk-shell *, .desk-login * { transition: none !important; }
 }
+
+/* Connect agent: one copy, seamless handoff, presence below. */
+.connect-agent{margin-bottom:18px}
+.connect-agent-body{padding:20px 24px 24px}
+.connect-url{display:grid;gap:8px;color:var(--muted);font-size:13px;font-weight:600}
+.connect-url input{width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+.connect-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.connect-details{margin-top:18px;border:1px solid var(--line-soft);border-radius:10px;background:var(--paper);padding:14px 16px}
+.connect-details summary{cursor:pointer;font-size:13px;font-weight:700}
+.connect-details pre{max-height:340px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;color:#34372f}
+.connect-note,.connect-state{color:var(--muted);font-size:13px;line-height:1.55}
+.connect-copied{margin:16px 0 0;padding:12px 14px;border-radius:10px;background:rgba(217,255,88,.35);font-size:13px;font-weight:600}

@@ -28,15 +28,36 @@ function useMotion(hash: string) {
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const ctx = gsap.context(() => {
-      gsap.from('.outcome-reveal', { y: 18, duration: .7, stagger: .06, ease: 'power2.out' })
-      gsap.from('.outcome-card', { y: 22, duration: .6, stagger: .05, ease: 'power2.out', scrollTrigger: { trigger: '.outcome-catalog', start: 'top 82%' } })
+      const tl = gsap.timeline({ defaults: { ease: 'power3.out' } })
+      tl.from('.hero-line span', { yPercent: 115, duration: 1.05, stagger: .12 })
+        .from('.outcome-lede, .outcome-actions, .outcome-hero-points li', { y: 26, opacity: 0, duration: .8, stagger: .08 }, '-=.55')
+        .from('.hero-console', { y: 70, opacity: 0, rotate: 1.5, duration: 1 }, '-=.7')
+        .from('.console-row', { x: 34, opacity: 0, duration: .55, stagger: .1 }, '-=.55')
+      gsap.to('.hero-orb-a', { yPercent: 42, xPercent: -18, ease: 'none', scrollTrigger: { trigger: '.outcome-hero', start: 'top top', end: 'bottom top', scrub: 1 } })
+      gsap.to('.hero-orb-b', { yPercent: -55, xPercent: 24, ease: 'none', scrollTrigger: { trigger: '.outcome-hero', start: 'top top', end: 'bottom top', scrub: 1 } })
+      gsap.to('.hero-giant', { xPercent: -22, ease: 'none', scrollTrigger: { trigger: '.outcome-hero', start: 'top top', end: 'bottom top', scrub: 1 } })
+      gsap.to('.hero-console', { y: -90, rotate: -1, ease: 'none', scrollTrigger: { trigger: '.outcome-hero', start: 'top top', end: 'bottom top', scrub: 1 } })
+      gsap.to('.outcome-hero-copy', { y: 70, opacity: .25, ease: 'none', scrollTrigger: { trigger: '.outcome-hero', start: 'top top', end: 'bottom top', scrub: 1 } })
+      gsap.utils.toArray<HTMLElement>('.scroll-reveal').forEach((el) => {
+        gsap.from(el, { y: 56, opacity: 0, duration: .95, ease: 'power3.out', scrollTrigger: { trigger: el, start: 'top 86%' } })
+      })
+      gsap.utils.toArray<HTMLElement>('.outcome-card').forEach((card, i) => {
+        gsap.from(card, { y: 90, opacity: 0, rotate: i % 2 ? .7 : -.7, duration: .9, ease: 'power3.out', scrollTrigger: { trigger: card, start: 'top 92%' } })
+        gsap.to(card.querySelector('.outcome-card-index'), { y: -14, ease: 'none', scrollTrigger: { trigger: card, start: 'top bottom', end: 'bottom top', scrub: 1 } })
+      })
+      gsap.fromTo('.how-progress i', { scaleY: 0 }, { scaleY: 1, ease: 'none', scrollTrigger: { trigger: '.outcome-steps', start: 'top 72%', end: 'bottom 45%', scrub: .6 } })
+      gsap.utils.toArray<HTMLElement>('.outcome-step').forEach((step) => {
+        gsap.from(step, { x: 70, opacity: 0, duration: .9, ease: 'power3.out', scrollTrigger: { trigger: step, start: 'top 84%' } })
+      })
+      gsap.to('.guardrail-giant', { xPercent: -18, ease: 'none', scrollTrigger: { trigger: '.outcome-guardrail', start: 'top bottom', end: 'bottom top', scrub: 1 } })
+      gsap.to('.scroll-progress i', { scaleX: 1, ease: 'none', scrollTrigger: { start: 0, end: 'max', scrub: .3 } })
     })
     return () => ctx.revert()
   }, [hash])
 }
 
 function OutcomeShell({ children, onNavigate }: { children: React.ReactNode; onNavigate: (hash: string) => void }) {
-  return <div className="outcomes-shell">
+  return <div className="outcomes-shell"><div className="scroll-progress" aria-hidden="true"><i /></div>
     <header className="nav outcomes-nav">
       <a className="brand" href="/" aria-label="VantorCo home"><Mark /><span>VantorCo</span></a>
       <nav className="nav-links" aria-label="Outcomes navigation">
@@ -81,29 +102,43 @@ export function OutcomesPage({ proof }: { proof?: React.ReactNode } = {}) {
 function HomePage({ offers, bundle, onNavigate, proof }: { offers: Offer[]; bundle: typeof BUNDLE; onNavigate: (hash: string) => void; proof?: React.ReactNode }) {
   return <main>
     <section className="outcome-hero">
+      <div className="hero-orb hero-orb-a" aria-hidden="true" />
+      <div className="hero-orb hero-orb-b" aria-hidden="true" />
+      <div className="hero-grid" aria-hidden="true" />
+      <div className="hero-giant" aria-hidden="true">OUTCOMES</div>
       <div className="outcome-hero-copy">
-
-        <h1 className="outcome-reveal">Buy the outcome.<br /><em>Approve the work.</em></h1>
-        <p className="outcome-lede outcome-reveal">Bounded pilots for the operational work stuck on your desk. We work the list you already hold, you approve every batch before anything sends, and proof lands as the work moves.</p>
-        <div className="outcome-actions outcome-reveal">
+        <h1><span className="hero-line"><span>Buy the outcome.</span></span><span className="hero-line"><span><em>Approve the work.</em></span></span></h1>
+        <p className="outcome-lede">Bounded pilots for the operational work stuck on your desk. We work the list you already hold, you approve every batch before anything sends, and proof lands as the work moves.</p>
+        <div className="outcome-actions">
           <a className="button button-dark" href="#/#outcomes" onClick={() => onNavigate('#/#outcomes')}>Choose an outcome</a>
           <a className="outcome-text-link" href="#/#how" onClick={() => onNavigate('#/#how')}>How it works</a>
         </div>
-        <ul className="outcome-hero-points outcome-reveal">
+        <ul className="outcome-hero-points">
           <li>You approve every batch</li>
           <li>Proof you can inspect</li>
           <li>Deposit to start, balance on proof</li>
         </ul>
       </div>
+      <aside className="hero-console" aria-label="How an outcome pilot moves">
+        <div className="console-head"><span><i /> Live work loop</span><span>Approval gated</span></div>
+        <div className="console-title">The list becomes<br /><em>movement.</em></div>
+        <div className="console-rows">
+          <div className="console-row"><b>01</b><div><strong>List received</strong><span>Enquiries, debtors, parcels, documents</span></div><em>Queued</em></div>
+          <div className="console-row active"><b>02</b><div><strong>Batch prepared</strong><span>Nothing sends in your name yet</span></div><em>Approve</em></div>
+          <div className="console-row"><b>03</b><div><strong>Proof uploaded</strong><span>Sent, replied, booked, matched</span></div><em>Inspect</em></div>
+        </div>
+        <div className="console-foot"><span>Agent working</span><span className="console-pulse">Proof next</span></div>
+      </aside>
     </section>
-    <section className="outcome-catalog" id="outcomes"><div className="outcome-section-head outcome-reveal"><div><h2>Pick the problem<br /><em>to remove.</em></h2></div><p>Each pilot is a bounded piece of work with a fixed price, your approval on every batch, and proof you can inspect.</p></div><div className="outcome-grid">{offers.map((offer, index) => <a className={`outcome-card outcome-reveal ${index === 0 ? 'priority' : ''}`} href={`#/outcome/${offer.slug}`} onClick={() => onNavigate(`#/outcome/${offer.slug}`)} key={offer.slug}><span className="outcome-card-index">0{offer.rank}</span><h3>{offer.name.replace(' Pilot', '')}</h3><p className="outcome-card-result">{offer.outcome}</p><p className="outcome-card-pain"><span>What it is costing</span>{offer.pain}</p><div className="outcome-card-meta"><span>{offer.scope}</span><strong>{offer.pilotDisplay}</strong></div><span className="outcome-card-cta">View this pilot</span></a>)}<a className="outcome-card bundle outcome-reveal" href="#/start/school-bundle" onClick={() => onNavigate('#/start/school-bundle')}><span className="outcome-card-index">FOR SCHOOLS</span><h3>{bundle.name}</h3><p className="outcome-card-result">{bundle.outcome}</p><div className="outcome-card-meta"><span>{bundle.subNote}</span><strong>{bundle.pilotDisplay}</strong></div><span className="outcome-card-cta">View school bundle</span></a></div></section>
+    <div className="outcome-ticker" aria-hidden="true"><div><span>Admissions</span><span>Fee collection</span><span>Delivery recovery</span><span>Document chase</span><span>Dead list revival</span><span>Admissions</span><span>Fee collection</span><span>Delivery recovery</span><span>Document chase</span><span>Dead list revival</span></div></div>
+    <section className="outcome-catalog" id="outcomes"><div className="outcome-section-head scroll-reveal"><div><h2>Pick the problem<br /><em>to remove.</em></h2></div><p>Each pilot is a bounded piece of work with a fixed price, your approval on every batch, and proof you can inspect.</p></div><div className="outcome-grid">{offers.map((offer, index) => <a className={`outcome-card ${index === 0 ? 'priority' : ''}`} href={`#/outcome/${offer.slug}`} onClick={() => onNavigate(`#/outcome/${offer.slug}`)} key={offer.slug}><span className="outcome-card-index">0{offer.rank}</span><h3>{offer.name.replace(' Pilot', '')}</h3><p className="outcome-card-result">{offer.outcome}</p><p className="outcome-card-pain"><span>What it is costing</span>{offer.pain}</p><div className="outcome-card-meta"><span>{offer.scope}</span><strong>{offer.pilotDisplay}</strong></div><span className="outcome-card-cta">View this pilot</span></a>)}<a className="outcome-card bundle" href="#/start/school-bundle" onClick={() => onNavigate('#/start/school-bundle')}><span className="outcome-card-index">FOR SCHOOLS</span><h3>{bundle.name}</h3><p className="outcome-card-result">{bundle.outcome}</p><div className="outcome-card-meta"><span>{bundle.subNote}</span><strong>{bundle.pilotDisplay}</strong></div><span className="outcome-card-cta">View school bundle</span></a></div></section>
     <section className="outcome-how" id="how">
-      <div className="outcome-how-head">
+      <div className="outcome-how-head scroll-reveal">
 
         <h2>Work moves in a loop.<br /><em>You stay in control.</em></h2>
         <p>VantorCo takes the repetitive operational work and puts a visible approval point in the middle of it.</p>
       </div>
-      <div className="outcome-steps">
+      <div className="outcome-steps"><div className="how-progress" aria-hidden="true"><i /></div>
         <article className="outcome-step">
           <span className="stage-number">01</span>
           <h3>Hand over the list.</h3>
@@ -121,7 +156,7 @@ function HomePage({ offers, bundle, onNavigate, proof }: { offers: Offer[]; bund
         </article>
       </div>
     </section>
-    <section className="outcome-guardrail"><div><h2>No guarantees.<br /><em>Just visible work.</em></h2></div><p>No enrolment, collection, recovery, close, or sale is guaranteed. What is guaranteed is a properly worked list, your approval on every batch, and proof you can check. Lists must be ones you lawfully hold.</p></section>
+    <section className="outcome-guardrail"><div className="guardrail-giant" aria-hidden="true">PROOF</div><div className="scroll-reveal"><h2>No guarantees.<br /><em>Just visible work.</em></h2></div><p>No enrolment, collection, recovery, close, or sale is guaranteed. What is guaranteed is a properly worked list, your approval on every batch, and proof you can check. Lists must be ones you lawfully hold.</p></section>
     {proof}
   </main>
 }

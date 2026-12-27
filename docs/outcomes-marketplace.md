@@ -67,8 +67,9 @@ for a durable named presence.
 
 `list_outcomes`, `queue_list`, `queue_get`, `claim_next`, `claim_order`,
 `release_order`, `prepare_batch`, `upload_proof`, `set_status`,
-`agent_heartbeat`, `agents_list` (11 tools). Connect the operator agent to `<VITE_API_BASE_URL>/mcp` on the existing desk Worker
-with `Authorization: Bearer <OPERATOR_KEY>`. MCP runs the queue, batch
+`agent_heartbeat`, `agents_list` (11 tools). Connect the operator agent from Desk, Agents, Copy connection pack. That
+copies the endpoint, config JSON and a working prompt in one pack. The agent
+heartbeats first, then appears in the Desk, which refreshes every 15 seconds. MCP runs the queue, batch
 preparation and proof. It never creates invoices or checkout sessions.
 
 Multi-agent claiming (`migrations/0009_outcome_order_claiming.sql`):

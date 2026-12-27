@@ -236,6 +236,44 @@ async function saveSettings(request, env, cors) {
   return json({ ok: true, settings }, 200, cors)
 }
 
+async function mcpConnection(request, env, cors) {
+  const error = await adminOnly(request, env); if (error) return error
+  if (!env.OPERATOR_KEY) return json({ error: 'OPERATOR_KEY is not configured on the Worker yet.' }, 503, cors)
+  const url = `${new URL(request.url).origin}/mcp`
+  const config = JSON.stringify({
+    mcpServers: {
+      vantorco: {
+        url,
+        headers: { Authorization: `Bearer ${env.OPERATOR_KEY}` },
+      },
+    },
+  }, null, 2)
+  const prompt = [
+    'Connect to the VantorCo Outcomes MCP server and work the queue end to end.',
+    '',
+    `MCP endpoint: ${url}`,
+    `Authorization: Bearer ${env.OPERATOR_KEY}`,
+    '',
+    'Use a stable agent_id and agent_name on every call so you appear in the VantorCo Desk.',
+    'First call agent_heartbeat, then claim_next to claim one paid order.',
+    'Prepare the work as a batch with prepare_batch. Nothing sends to the buyer list before buyer approval.',
+    'After approval and delivery, upload_proof with concrete evidence, then release_order.',
+    'Heartbeat every few minutes while working. If no work is available, say so plainly and stop.',
+    'Never invent proof, never mark payment states, and never work an order claimed by another agent.',
+  ].join('\n')
+  const pack = [
+    'VANTORCO AGENT CONNECTION PACK',
+    '',
+    'MCP config JSON:',
+    config,
+    '',
+    'Agent prompt:',
+    prompt,
+  ].join('\n')
+  const tools = ['list_outcomes', 'queue_list', 'queue_get', 'claim_next', 'claim_order', 'release_order', 'prepare_batch', 'upload_proof', 'set_status', 'agent_heartbeat', 'agents_list']
+  return json({ ok: true, url, config, prompt, pack, tools }, 200, cors)
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url); const origin = env.FRONTEND_ORIGIN || '*'; const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-operator-key', Vary: 'Origin' }
@@ -264,6 +302,7 @@ export default {
     if (url.pathname.startsWith('/api/public/invoices/') && request.method === 'GET') { const invoice = await getPublicInvoice(env, decodeURIComponent(url.pathname.split('/').pop() || '')); return invoice && invoice.status !== 'Draft' && invoice.status !== 'Cancelled' ? json(shapePublicInvoice(invoice), 200, cors) : json({ error: 'Invoice not found' }, 404, cors) }
     if (url.pathname === '/api/payments/checkout' && request.method === 'POST') return checkout(request, env, origin)
     if (url.pathname === '/api/webhooks/bachs' && request.method === 'POST') return bachsWebhook(request, env)
+    if (url.pathname === '/api/mcp-connection' && request.method === 'GET') return mcpConnection(request, env, cors)
     if (url.pathname === '/api/settings' && request.method === 'GET') return getSettings(request, env, cors)
     if (url.pathname === '/api/settings' && request.method === 'PUT') return saveSettings(request, env, cors)
     if (url.pathname === '/api/invoices' && request.method === 'GET') { const error = await adminOnly(request, env); return error || json(await listInvoices(env), 200, cors) }

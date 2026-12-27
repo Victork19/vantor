@@ -575,3 +575,24 @@ test("claiming before migration 0009 degrades to 503 and work continues unclaime
   });
   assert.equal(toolResult(prepared).ok, true);
 });
+
+test("MCP connection pack is admin-only and copy-ready", async () => {
+  const { env } = makeEnv();
+  const unauth = await call(env, "/api/mcp-connection");
+  assert.equal(unauth.status, 401);
+  assert.ok(!unauth.text.includes("test-operator-key"));
+
+  const login = await call(env, "/api/auth/login", {
+    method: "POST",
+    body: { email: "admin@example.com", password: "correct-horse-battery" },
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const pack = await call(env, "/api/mcp-connection", { headers: { Cookie: cookie } });
+  assert.equal(pack.status, 200);
+  assert.equal(pack.json.url, "https://worker.test/mcp");
+  assert.ok(pack.json.config.includes("test-operator-key"));
+  assert.ok(pack.json.prompt.includes("claim_next"));
+  assert.ok(pack.json.prompt.includes("agent_heartbeat"));
+  assert.ok(pack.json.tools.includes("upload_proof"));
+});
