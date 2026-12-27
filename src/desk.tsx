@@ -151,6 +151,7 @@ function DeskApp() {
   </div>
 }
 
+const Icon = ({ name }: { name: string }) => { const paths: Record<string, string> = { check: 'M4 12l5 5L20 6', x: 'M6 6l12 12M18 6L6 18', clock: 'M12 6v6l4 2', bolt: 'M13 2L4 14h6l-1 8 9-12h-6l1-8z', proof: 'M6 3h9l4 4v14H6z M15 3v4h4', queue: 'M4 6h16M4 12h16M4 18h10', agent: 'M12 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8z M4 21c1-4 4-6 8-6s7 2 8 6', refresh: 'M20 12a8 8 0 1 1-2-5.7M20 3v5h-5' }; return <svg className="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{name === 'clock' && <circle cx="12" cy="12" r="9" />}<path d={paths[name] || paths.check} /></svg> }
 const STATUS_PRIORITY: Record<string, number> = { awaiting_approval: 0, needs_info: 1, rejected_by_user: 2, proof_ready: 3, agent_working: 4, in_delivery: 5, queued: 6, approved: 7, awaiting_payment: 8, payment_failed: 9 }
 const statusTone = (status: string) => status === 'awaiting_approval' ? 'status-awaiting' : status === 'proof_ready' ? 'status-paid' : status === 'needs_info' || status === 'payment_failed' || status === 'rejected_by_user' ? 'status-overdue' : status === 'agent_working' || status === 'in_delivery' ? 'status-issued' : 'status-draft'
 const batchLine = (entry: OutcomeEntry) => entry.currentBatch ? `Batch ${entry.currentBatch.seq}: ${entry.currentBatch.title}` : entry.preparedBatch?.title ? `Batch: ${entry.preparedBatch.title}` : ''
@@ -207,12 +208,12 @@ function OutcomesQueue({ entries, error, onRefresh, onUpdate }: { entries: Outco
             <small>{entry.currentBatch ? `${entry.currentBatch.status.replaceAll('_', ' ')}${entry.currentBatch.agentName ? ` · prepared by ${entry.currentBatch.agentName}` : ''}` : 'Prepared for buyer approval'}{entry.batches && entry.batches.length > 1 ? ` · ${entry.batches.length} batches so far` : ''}</small>
           </div>}
           {entry.proof && entry.proof.length > 0 && <div className="proof-block">
-            <strong>Proof</strong>
+            <strong><Icon name="proof" /> Proof</strong>
             {entry.proof.map((proof, index) => <div className="proof-row" key={`${proof.title}-${index}`}><span>{proof.title}</span>{proof.uploadedAt && <small>{dateLabel(proof.uploadedAt.slice(0, 10))}</small>}{proof.detail && <p>{proof.detail}</p>}{proof.link && <a href={proof.link} target="_blank" rel="noreferrer">Open proof</a>}</div>)}
           </div>}
           {entry.operatorNote && <p className="operator-note">{entry.operatorNote}</p>}
-          <div className={`work-state ${stateOf(entry)[0]}`}><span className="work-indicator" aria-hidden="true">{stateOf(entry)[0] === 'done' ? '✓' : stateOf(entry)[0] === 'working' ? <><i /><i /><i /></> : '◌'}</span><strong>{stateOf(entry)[1]}</strong></div>
-          {entry.status === 'awaiting_approval' && <div className="queue-actions"><button className="desk-primary" onClick={() => void decide(entry, 'approve')}>Approve batch</button><button className="desk-secondary" onClick={() => void decide(entry, 'reject')}>Reject</button></div>}
+          <div className={`work-state ${stateOf(entry)[0]}`}><span className="work-indicator" aria-hidden="true">{stateOf(entry)[0] === 'done' ? <Icon name="check" /> : stateOf(entry)[0] === 'working' ? <><i /><i /><i /></> : <Icon name="clock" />}</span><strong>{stateOf(entry)[1]}</strong></div>
+          {entry.status === 'awaiting_approval' && <div className="queue-actions"><button className="desk-primary" onClick={() => void decide(entry, 'approve')}><Icon name="check" /> Approve batch</button><button className="desk-secondary" onClick={() => void decide(entry, 'reject')}><Icon name="x" /> Reject</button></div>}
         </div>
         <div className="outcome-queue-meta">
           <strong>{entry.pilotDisplay}</strong>

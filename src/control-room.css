@@ -457,3 +457,7 @@
 @keyframes workpulse{0%,100%{opacity:.35}50%{opacity:1}}
 .queue-actions{display:flex;gap:10px;margin-top:12px}.queue-actions button{min-height:44px;padding:0 20px;font-size:15px}
 @media (prefers-reduced-motion:reduce){.work-state *{animation:none!important}}
+
+.ui-icon{width:18px;height:18px;vertical-align:-3px;flex:none}
+.queue-actions button{display:inline-flex;align-items:center;gap:8px;justify-content:center}
+.work-state .ui-icon{width:20px;height:20px}
