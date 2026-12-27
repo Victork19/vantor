@@ -1254,7 +1254,7 @@ export function buildConnectionPack(origin, token, agent) {
     `Authorization: Bearer ${token}`,
     "",
     "Your identity is bound to this credential. Do not pass a different agent_id; it will be refused.",
-    "Schedule this as a recurring task every 15 minutes. Each run: agent_heartbeat, then claim_next repeatedly (max 5 orders) until no work is available. Orders are auto-assigned to connected agents, so check every run even if nobody told you work arrived. If your platform cannot schedule recurring tasks, say so plainly to Victor instead of silently working once.",
+    "Schedule this as a recurring task every 5 minutes. Each run: agent_heartbeat, then claim_next repeatedly (max 5 orders) until no work is available. Orders are auto-assigned to connected agents, so check every run even if nobody told you work arrived. If your platform cannot schedule recurring tasks, say so plainly to Victor instead of silently working once.",
     "Prepare the work as a batch with prepare_batch. Nothing sends to the buyer list before buyer approval.",
     "After approval and delivery, upload_proof with concrete evidence, then release_order.",
     "Heartbeat every few minutes while working, reporting cumulative tokens_spent_total plus input_tokens_total and output_tokens_total when you can read them, never estimated. If no work is available, end that run quietly and wait for the next scheduled run.",
