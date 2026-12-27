@@ -566,3 +566,6 @@ h1,h2,h3,.brand,.outcome-card h3,.work-name{font-family:var(--display);letter-sp
 .demo-approve:hover{background:#e9ffa1}
 .demo-approve:active{transform:translateY(1px)}
 .demo-approve-note{margin:12px 0 0;text-align:center;font-size:13px;color:#555950}
+
+/* Logo is one asset file (/logo.svg, extracted from the desk). No CSS bars. */
+.mark{width:44px;height:44px;border-radius:14px;flex:none;display:block;background:none;box-shadow:none;padding:0}

@@ -438,3 +438,6 @@
 .mark i:nth-child(3){height:10px;background:currentColor;box-shadow:none}
 .desk-brand .mark{align-items:center;padding-bottom:0}
 .mark i:nth-child(1){background:var(--acid)}
+
+/* Logo is one asset file (/logo.svg, extracted from the desk). No CSS bars. */
+.mark{width:44px;height:44px;border-radius:14px;flex:none;display:block;background:none;box-shadow:none;padding:0}

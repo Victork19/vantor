@@ -1,4 +1,4 @@
-// The VantorCo logo asset, taken from the desk exactly as it renders there.
-// One component for landing, outcomes, desk, invoice and footer. Do not
-// recreate or redraw it per page; change it here or not at all.
-export const Mark = () => <span className="mark" aria-hidden="true"><i /><i /><i /></span>
+// The VantorCo logo asset, extracted from the desk exactly as it renders
+// there: ink tile, straight descending bars, acid third bar. One asset file
+// for landing, outcomes, desk, invoice, footer and favicon. Do not redraw.
+export const Mark = () => <img className="mark" src="/logo.svg" alt="" aria-hidden="true" width={44} height={44} />
