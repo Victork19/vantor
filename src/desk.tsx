@@ -183,6 +183,8 @@ function Overview({ invoices, totals, outcomes, agents, onOpen, onCreate, onOpen
 function OutcomesQueue({ entries, error, onRefresh, onUpdate }: { entries: OutcomeEntry[]; error: string; onRefresh: () => Promise<unknown>; onUpdate: (id: string, payload: Record<string, unknown>) => Promise<void> }) {
   const count = (status: string) => entries.filter((entry) => entry.status === status).length
   const sorted = [...entries].sort((a, b) => (STATUS_PRIORITY[a.status] ?? 10) - (STATUS_PRIORITY[b.status] ?? 10))
+  const decide = async (entry: OutcomeEntry, decision: string) => { await deskApi('/api/outcomes/operator-decide', { method: 'POST', body: JSON.stringify({ id: entry.id, decision }) }); await onRefresh() }
+  const stateOf = (e: OutcomeEntry): [string, string] => e.status === 'awaiting_approval' ? ['waiting', 'Batch ready. Waiting for approval.'] : e.status === 'approved' || e.status === 'in_delivery' ? ['working', `${e.assignment?.agentName || 'Agent'} delivering approved work`] : e.status === 'agent_working' ? ['working', `${e.assignment?.agentName || 'Agent'} preparing batch`] : e.status === 'proof_ready' ? ['done', 'Completed. Proof uploaded. Ready for next work.'] : e.status === 'queued' ? ['waiting', e.assignment ? `${e.assignment.agentName} assigned, starting` : 'Waiting for an agent'] : e.status === 'rejected_by_user' ? ['working', 'Rejected. Agent revising.'] : ['waiting', e.statusLabel]
   return <div className="desk-content">
     <div className="page-lead"><p>Every pilot in one queue. Batches wait for buyer approval before anything sends, and proof stays attached to the record.</p><button className="desk-secondary" onClick={() => void onRefresh()}>Refresh</button></div>
     <section className="summary-strip" aria-label="Queue by state">
@@ -209,6 +211,8 @@ function OutcomesQueue({ entries, error, onRefresh, onUpdate }: { entries: Outco
             {entry.proof.map((proof, index) => <div className="proof-row" key={`${proof.title}-${index}`}><span>{proof.title}</span>{proof.uploadedAt && <small>{dateLabel(proof.uploadedAt.slice(0, 10))}</small>}{proof.detail && <p>{proof.detail}</p>}{proof.link && <a href={proof.link} target="_blank" rel="noreferrer">Open proof</a>}</div>)}
           </div>}
           {entry.operatorNote && <p className="operator-note">{entry.operatorNote}</p>}
+          <div className={`work-state ${stateOf(entry)[0]}`}><span className="work-indicator" aria-hidden="true">{stateOf(entry)[0] === 'done' ? '✓' : stateOf(entry)[0] === 'working' ? <><i /><i /><i /></> : '◌'}</span><strong>{stateOf(entry)[1]}</strong></div>
+          {entry.status === 'awaiting_approval' && <div className="queue-actions"><button className="desk-primary" onClick={() => void decide(entry, 'approve')}>Approve batch</button><button className="desk-secondary" onClick={() => void decide(entry, 'reject')}>Reject</button></div>}
         </div>
         <div className="outcome-queue-meta">
           <strong>{entry.pilotDisplay}</strong>
@@ -267,7 +271,7 @@ function AgentsView({ agents, error, onRefresh }: { agents: Agent[]; error: stri
     : sorted.length ? <section className="agent-grid" aria-label="Agents">{sorted.map((agent) => { const presence = presenceOf(agent); return <article className="agent-card" key={agent.id}>
       <div className="agent-card-head"><span className={`agent-dot ${presence}`} /><div><h4>{agent.name}</h4><p>{agent.role === 'top' ? 'Top agent · ' : 'Worker · '}{agent.version ? `Version ${agent.version} · ` : ''}{seenLabel(agent)}</p></div><span className={`status ${presence === 'connected' ? 'status-paid' : presence === 'idle' ? 'status-idle' : 'status-draft'}`}>{presence === 'connected' ? 'Connected' : presence === 'idle' ? 'Idle' : presence === 'disconnected' ? 'Disconnected' : 'Offline'}</span></div>
       <div className="agent-current">
-        <strong>{agent.currentBatchTitle ? `Batch: ${agent.currentBatchTitle}` : agent.currentAction || 'Waiting for activity'}</strong>
+        <strong>{agent.revokedAt ? 'Disconnected' : agent.currentBatchStatus === 'awaiting_approval' ? 'Batch ready, waiting approval' : agent.currentBatchTitle ? `Working: ${agent.currentBatchTitle}` : presence === 'connected' ? 'Ready, waiting for next work' : 'Offline'}</strong>
         <p>{agent.currentBatchStatus ? agent.currentBatchStatus.replaceAll('_', ' ') : agent.lastMethod ? `Last call: ${agent.lastMethod}` : 'No call recorded yet'}{agent.currentOrderId ? ` · Order ${agent.currentOrderId}` : ''}</p>
         {agent.lastError && <p className="agent-error">Last error: {agent.lastError}</p>}
       </div>

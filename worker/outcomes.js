@@ -1636,6 +1636,23 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       return json({ ok: true, entry: shapeOrder(fresh, await proofFor(env, row.id), false, await batchesFor(env, row.id)) }, 200, cors);
     }
 
+    if (path === "/api/outcomes/operator-decide" && request.method === "POST") {
+      const auth = await authenticateOperator(request, env, controlRoomAdmin);
+      if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
+      const parsed = await readJsonBody(request, 16384);
+      if (parsed.error) return json({ ok: false, error: "Could not read decision." }, 400, cors);
+      const body = parsed.body;
+      if (body.decision !== "approve" && body.decision !== "reject") return json({ ok: false, error: "Decision must be approve or reject." }, 400, cors);
+      const row = await getOrder(env, body.id);
+      if (!row) return json({ ok: false, error: "Order not found." }, 404, cors);
+      if (row.status !== "awaiting_approval") return json({ ok: false, error: "Nothing waiting for approval. Current: " + (STATUS_LABELS[row.status] || row.status) }, 409, cors);
+      const next = body.decision === "reject" ? "rejected_by_user" : "approved";
+      const decided = await env.DB.prepare("UPDATE outcome_orders SET status = ?, decided_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'awaiting_approval'").bind(next, row.id).run();
+      if (!decided?.meta?.changes) return json({ ok: false, error: "Already decided." }, 409, cors);
+      await ensureAgentRegistry(env);
+      await env.DB.prepare("UPDATE outcome_batches SET status = ?, decided_at = ? WHERE id = (SELECT id FROM outcome_batches WHERE order_id = ? ORDER BY seq DESC LIMIT 1)").bind(next, new Date().toISOString(), row.id).run();
+      return json({ ok: true, entry: await shapedEntry(env, await getOrder(env, row.id)) }, 200, cors);
+    }
     if (path === "/api/outcomes/catalog" && (request.method === "GET" || request.method === "POST")) {
       const auth = await authenticateOperator(request, env, controlRoomAdmin);
       if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
