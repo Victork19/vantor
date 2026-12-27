@@ -30,7 +30,6 @@ const flagshipProjects = [
   ['iTradeX', 'Engineering case study', '05', '/work/itradex'],
 ]
 
-const Arrow = () => <span className="arrow" aria-hidden="true">↗</span>
 const Mark = () => <span className="mark" aria-hidden="true"><i /><i /><i /></span>
 
 /* Proof sits below the outcomes marketplace on the homepage: the offer leads,
@@ -55,7 +54,7 @@ function ProofSections() {
               <span className="work-number">{number}</span>
               <span className="work-name">{name}</span>
               <span className="work-type">{type}</span>
-              <Arrow />
+
             </a>
           ))}
         </div>
@@ -74,7 +73,7 @@ function ProofSections() {
             <div className="client-row" key={name}>
               <a className="client-name" href={href} target="_blank" rel="noreferrer">{name}</a>
               <span className="client-category">{category}</span>
-              <a className="client-view" href={href} target="_blank" rel="noreferrer">View website <Arrow /></a>
+              <a className="client-view" href={href} target="_blank" rel="noreferrer">View website</a>
             </div>
           ))}
         </div>
@@ -89,7 +88,7 @@ function ProofSections() {
           <p className="eyebrow">Start a conversation</p>
           <h2>Tell us where work <em>gets stuck.</em></h2>
           <p>Not sure which outcome fits? Describe the list sitting on your desk and we will point you to the right pilot, or say plainly if none fits.</p>
-          <a className="button button-light" href="mailto:bigvik.dev@gmail.com">bigvik.dev@gmail.com <Arrow /></a>
+          <a className="button button-light" href="mailto:bigvik.dev@gmail.com">bigvik.dev@gmail.com</a>
         </div>
         <div className="contact-foot">
           <span>Built by Victor Uko · Founder &amp; Full-Stack Engineer, VantorCo.</span>
@@ -120,7 +119,7 @@ function RouteShell({ children }: { children: ReactNode }) {
     <div className="route-shell">
       <header className="route-nav">
         <a className="brand" href="/"><Mark /><span>VantorCo</span></a>
-        <a className="text-link" href="/">← Back to home</a>
+        <a className="text-link" href="/">Back to home</a>
       </header>
       {children}
       <footer className="route-footer">VantorCo · Buy the outcome. Approve the work.</footer>
@@ -141,7 +140,7 @@ function ContactPage() {
           <label>Work email<input type="email" name="email" required /></label>
           <label>Business type<input name="business_type" /></label>
           <label className="full-field">What would you like to improve?<textarea name="improvement_goal" rows={5} required /></label>
-          <button className="button button-dark" type="submit">Send enquiry <Arrow /></button>
+          <button className="button button-dark" type="submit">Send enquiry</button>
         </form>
         <p className="form-note">Submitted information is used only to respond to your enquiry. Read our <a href="/privacy">privacy policy</a>.</p>
       </main>
@@ -178,7 +177,7 @@ function ItradeXPage() {
         <div className="case-study-footer">
           <span>Founder &amp; Full-Stack Engineer</span>
           <span>Private codebase · Case study available</span>
-          <a className="button button-dark" href="mailto:bigvik.dev@gmail.com?subject=iTradeX%20case%20study">Request the case study <Arrow /></a>
+          <a className="button button-dark" href="mailto:bigvik.dev@gmail.com?subject=iTradeX%20case%20study">Request the case study</a>
         </div>
       </main>
     </RouteShell>
