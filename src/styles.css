@@ -112,3 +112,5 @@ section[id] { scroll-margin-top: 84px; }
 .mark{width:auto;height:36px;flex:none;display:block;background:none;box-shadow:none;padding:0;border-radius:0}
 
 .contact-top .mark{height:24px!important;width:auto!important}
+
+.outcomes-footer .brand{display:flex;align-items:center;gap:10px}.outcomes-footer .mark{height:24px!important;width:auto!important;flex:none}

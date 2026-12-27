@@ -580,3 +580,5 @@ h1,h2,h3,.brand,.outcome-card h3,.work-name{font-family:var(--display);letter-sp
 @media(max-width:620px){.hero-console{padding:22px}.console-row{padding:16px}}
 
 .contact-top .mark{height:24px!important;width:auto!important}
+
+.outcomes-footer .brand{display:flex;align-items:center;gap:10px}.outcomes-footer .mark{height:24px!important;width:auto!important;flex:none}
