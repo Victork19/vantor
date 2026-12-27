@@ -207,7 +207,6 @@ function LandingPage({ proof }: { proof?: React.ReactNode }) {
         <a className="outcome-text-link landing-story-link" href="/outcomes/">See what can be removed from your desk</a>
       </div>
     </section>
-    <SignatureDemo />
     <section className="landing-cta" id="start">
       <div className="scroll-reveal">
         <h2>Pick the problem<br /><em>to remove.</em></h2>
@@ -217,51 +216,6 @@ function LandingPage({ proof }: { proof?: React.ReactNode }) {
     </section>
     {proof}
   </main>
-}
-
-/* Signature demo: the approval loop, playable. Three workload cards, inner
-   panels inset from every edge, approve unlocks proof. */
-function SignatureDemo() {
-  const [approved, setApproved] = useState(false)
-  return <section className="signature-demo" id="demo">
-    <div className="demo-head scroll-reveal">
-      <h2>Nothing sends<br /><em>without you.</em></h2>
-      <p>This is the loop every pilot runs. <strong>Interactive demo:</strong> tap Approve and watch the gate work. Nothing sends, no list is touched.</p>
-    </div>
-    <div className={`demo-cards ${approved ? 'is-approved' : ''}`}>
-      <article className="demo-card">
-        <div className="demo-card-top"><span className="stage-number">01</span><em>Queued</em></div>
-        <h3>Hand over the list.</h3>
-        <div className="demo-inner">
-          <div className="demo-row"><span>Parent enquiries</span><b>84 names</b></div>
-          <div className="demo-row"><span>Cleaned and segmented</span><b>By class</b></div>
-          <div className="demo-row"><span>Duplicates removed</span><b>6</b></div>
-        </div>
-      </article>
-      <article className="demo-card demo-card-approve" aria-label="Interactive demo: approve the batch">
-        <div className="demo-card-top"><span className="stage-number">02</span><em>{approved ? 'Approved' : 'Waiting on you'}</em></div>
-        <h3>Approve the batch.</h3>
-        <div className="demo-inner">
-          <p className="demo-message">Good morning Mrs Adeyemi, you asked about Primary 3 admission last month. Tours run this Saturday at 10am. Shall I reserve you a place?</p>
-          <div className="demo-row"><span>Batch</span><b>30 parents</b></div>
-          <div className="demo-row"><span>Sends in your name</span><b>Only after approval</b></div>
-        </div>
-        {approved
-          ? <p className="demo-stamp" role="status">Approved. Batch released.</p>
-          : <><button type="button" className="button button-dark demo-approve" onClick={() => setApproved(true)}>Approve this batch</button><p className="demo-approve-note">Demo only. In a real pilot, nothing sends until you tap this.</p></>}
-      </article>
-      <article className="demo-card demo-card-proof">
-        <div className="demo-card-top"><span className="stage-number">03</span><em>{approved ? 'Proof live' : 'Locked'}</em></div>
-        <h3>Receive the proof.</h3>
-        <div className="demo-inner">
-          <div className="demo-row"><span>Messages sent</span><b>{approved ? '30, with dates' : 'Pending'}</b></div>
-          <div className="demo-row"><span>Replies received</span><b>{approved ? '11' : 'Pending'}</b></div>
-          <div className="demo-row"><span>Tours booked</span><b>{approved ? '5' : 'Pending'}</b></div>
-        </div>
-        {approved && <button type="button" className="demo-reset" onClick={() => setApproved(false)}>Run it again</button>}
-      </article>
-    </div>
-  </section>
 }
 
 const RELIEF: Record<string, { pain: string; relief: string }> = {
@@ -437,7 +391,7 @@ function StatusPage({ onNavigate }: { onNavigate: (hash: string) => void }) {
   useEffect(() => { void refresh() }, [])
   const decide = async (decision: string) => { const response = await fetch(api('/api/outcomes/approve'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, token, decision }) }); const data = await response.json(); if (!response.ok || !data.ok) { setError(data.error || 'Could not record your decision.'); return } setEntry(data.entry) }
   const resume = async () => { const response = await fetch(api('/api/outcomes/checkout/resume'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, token }) }); const data = await response.json(); if (data.checkout_url) window.location.assign(data.checkout_url); else setError(data.error || 'Checkout could not be opened.') }
-  return <main className="outcome-page"><div className="outcome-page-inner"><a className="outcome-back" href="#/" onClick={() => onNavigate('#/')}>Marketplace</a><div className="outcome-detail-head"><h1>Your pilot,<br /><em>in motion.</em></h1><p>Agent working, your approval, proof uploaded. This page is your dashboard.</p></div>{loading ? <div className="outcome-state">Loading your pilot…</div> : error ? <div className="outcome-state error" role="alert">{error}<button className="button button-dark" onClick={refresh}>Try again</button></div> : !entry ? <div className="outcome-state">No pilot found on this device yet.<button className="button button-dark" onClick={() => onNavigate('#outcomes')}>Choose an outcome</button></div> : <div className="status-layout"><section className="status-main"><div className="status-top"><span className="status-pill">{entry.statusLabel}</span><button className="outcome-refresh" onClick={refresh}>Refresh</button></div><h2>{entry.offerName}</h2><p>{entry.business} · pilot {entry.pilotDisplay} · deposit {entry.depositDisplay}</p><div className="status-track">{['In queue', 'Agent working', 'Your approval', 'Proof uploaded'].map((label, index) => <div className={index <= (entry.status === 'queued' ? 0 : entry.status === 'agent_working' || entry.status === 'needs_info' ? 1 : entry.status === 'awaiting_approval' || entry.status === 'rejected_by_user' ? 2 : 3) ? 'on' : ''} key={label}><b>0{index + 1}</b>{label}</div>)}</div>{(entry.status === 'awaiting_payment' || entry.status === 'payment_failed') && <div className="status-callout"><h3>Deposit not paid yet.</h3><p>Your pilot starts once the deposit is verified.</p><button className="button button-dark" onClick={resume}>Pay deposit now</button></div>}{entry.preparedBatch && <div className="status-callout"><h3>Prepared for your approval: {entry.preparedBatch.title}</h3><p>{entry.preparedBatch.summary}</p>{entry.status === 'awaiting_approval' && <div className="status-actions"><button className="button button-dark" onClick={() => decide('approve')}>Approve this batch</button><p className="demo-approve-note">Demo only. In a real pilot, nothing sends until you tap this.</p><button className="button button-quiet" onClick={() => decide('reject')}>Reject</button></div>}</div>}<h3 className="proof-heading">Proof</h3>{entry.proof?.length ? entry.proof.map((proof: any) => <article className="proof-row" key={`${proof.title}-${proof.uploadedAt}`}><b>{proof.title}</b><span>{new Date(proof.uploadedAt).toLocaleString()}</span><p>{proof.detail}</p>{proof.link && <a href={proof.link} target="_blank" rel="noreferrer">Open proof</a>}</article>) : <p className="outcome-state small">No proof uploaded yet. It lands here as work is done.</p>}</section></div>}</div></main>
+  return <main className="outcome-page"><div className="outcome-page-inner"><a className="outcome-back" href="#/" onClick={() => onNavigate('#/')}>Marketplace</a><div className="outcome-detail-head"><h1>Your pilot,<br /><em>in motion.</em></h1><p>Agent working, your approval, proof uploaded. This page is your dashboard.</p></div>{loading ? <div className="outcome-state">Loading your pilot…</div> : error ? <div className="outcome-state error" role="alert">{error}<button className="button button-dark" onClick={refresh}>Try again</button></div> : !entry ? <div className="outcome-state">No pilot found on this device yet.<button className="button button-dark" onClick={() => onNavigate('#outcomes')}>Choose an outcome</button></div> : <div className="status-layout"><section className="status-main"><div className="status-top"><span className="status-pill">{entry.statusLabel}</span><button className="outcome-refresh" onClick={refresh}>Refresh</button></div><h2>{entry.offerName}</h2><p>{entry.business} · pilot {entry.pilotDisplay} · deposit {entry.depositDisplay}</p><div className="status-track">{['In queue', 'Agent working', 'Your approval', 'Proof uploaded'].map((label, index) => <div className={index <= (entry.status === 'queued' ? 0 : entry.status === 'agent_working' || entry.status === 'needs_info' ? 1 : entry.status === 'awaiting_approval' || entry.status === 'rejected_by_user' ? 2 : 3) ? 'on' : ''} key={label}><b>0{index + 1}</b>{label}</div>)}</div>{(entry.status === 'awaiting_payment' || entry.status === 'payment_failed') && <div className="status-callout"><h3>Deposit not paid yet.</h3><p>Your pilot starts once the deposit is verified.</p><button className="button button-dark" onClick={resume}>Pay deposit now</button></div>}{entry.preparedBatch && <div className="status-callout"><h3>Prepared for your approval: {entry.preparedBatch.title}</h3><p>{entry.preparedBatch.summary}</p>{entry.status === 'awaiting_approval' && <div className="status-actions"><button className="button button-dark" onClick={() => decide('approve')}>Approve this batch</button><button className="button button-quiet" onClick={() => decide('reject')}>Reject</button></div>}</div>}<h3 className="proof-heading">Proof</h3>{entry.proof?.length ? entry.proof.map((proof: any) => <article className="proof-row" key={`${proof.title}-${proof.uploadedAt}`}><b>{proof.title}</b><span>{new Date(proof.uploadedAt).toLocaleString()}</span><p>{proof.detail}</p>{proof.link && <a href={proof.link} target="_blank" rel="noreferrer">Open proof</a>}</article>) : <p className="outcome-state small">No proof uploaded yet. It lands here as work is done.</p>}</section></div>}</div></main>
 }
 
 function OperatorPage() {
