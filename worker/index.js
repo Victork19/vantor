@@ -258,7 +258,7 @@ async function mcpConnection(request, env, cors) {
     'First call agent_heartbeat, then claim_next to claim one paid order.',
     'Prepare the work as a batch with prepare_batch. Nothing sends to the buyer list before buyer approval.',
     'After approval and delivery, upload_proof with concrete evidence, then release_order.',
-    'Heartbeat every few minutes while working. If no work is available, say so plainly and stop.',
+    'Heartbeat every few minutes while working, reporting cumulative tokens_spent_total plus input_tokens_total and output_tokens_total when you can read them, never estimated. If no work is available, say so plainly and stop.',
     'Never invent proof, never mark payment states, and never work an order claimed by another agent.',
   ].join('\n')
   const pack = [
@@ -309,7 +309,7 @@ export default {
     if (url.pathname === '/api/invoices' && request.method === 'POST') { const error = await adminOnly(request, env); return error || createInvoice(request, env) }
     if (url.pathname.match(/^\/api\/invoices\/[^/]+\/public-link$/) && request.method === 'POST') return publicLink(request, env, url.pathname.split('/')[3])
     if (url.pathname.match(/^\/api\/invoices\/[^/]+\/issue$/) && request.method === 'POST') { const error = await adminOnly(request, env); if (error) return error; const invoiceId = url.pathname.split('/')[3]; await env.DB.prepare("UPDATE invoices SET status = 'Issued', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Draft'").bind(invoiceId).run(); return json({ ok: true }, 200, cors) }
-    if (url.pathname === '/mcp' || url.pathname.startsWith('/api/outcomes/') || url.pathname === '/api/agents') return handleOutcomes(request, env, url, cors, Boolean(await sessionFor(request, env)))
+    if (url.pathname === '/mcp' || url.pathname.startsWith('/api/outcomes/') || url.pathname.startsWith('/api/agents')) return handleOutcomes(request, env, url, cors, Boolean(await sessionFor(request, env)))
     if (url.pathname.startsWith('/api/')) { const error = await adminOnly(request, env); return error || json({ error: 'API route not found' }, 404, cors) }
     if (!env.ASSETS) return new Response('Static Assets binding is missing for this Worker environment.', { status: 503, headers: { 'Cache-Control': 'no-store' } })
     return env.ASSETS.fetch(request)

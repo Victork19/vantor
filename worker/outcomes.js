@@ -192,6 +192,7 @@ function operatorAuth(request, env, controlRoomAdmin = false) {
 
 let agentRegistryReady;
 let agentHasPresenceColumns = false;
+let agentHasUsageColumns = false;
 async function ensureAgentRegistry(env) {
   if (!env.DB) return;
   if (!agentRegistryReady) {
@@ -210,6 +211,7 @@ async function ensureAgentRegistry(env) {
       const info = await env.DB.prepare("PRAGMA table_info(mcp_agents)").all();
       const existing = new Set((info.results || []).map((col) => col.name));
       agentHasPresenceColumns = existing.has("current_order_id") && existing.has("calls");
+      agentHasUsageColumns = existing.has("tokens_spent") && existing.has("revoked_at");
       await env.DB.prepare(`CREATE TABLE IF NOT EXISTS outcome_batches (
         id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES outcome_orders(id),
         seq INTEGER NOT NULL, title TEXT, summary TEXT, count INTEGER,
@@ -232,6 +234,7 @@ async function ensureAgentRegistry(env) {
       const info = await env.DB.prepare("PRAGMA table_info(mcp_agents)").all();
       const existing = new Set((info.results || []).map((col) => col.name));
       agentHasPresenceColumns = existing.has("current_order_id") && existing.has("calls");
+      agentHasUsageColumns = existing.has("tokens_spent") && existing.has("revoked_at");
     } catch { /* keep legacy heartbeat */ }
   }
 }
@@ -246,7 +249,11 @@ async function agentIdentity(request, args, clientInfo) {
   const explicit = slugId(request?.headers.get("x-agent-id")) || slugId(args?.agent_id || args?.agentId) || slugId(request?.headers.get("mcp-session-id"));
   const userAgent = request?.headers.get("user-agent") || "";
   const id = explicit || (userAgent ? `agent_${(await sha256Hex(userAgent)).slice(0, 20)}` : "operator-agent");
-  return { id, name, version, userAgent: userAgent || null, clientInfo: clientInfo ? JSON.stringify(clientInfo).slice(0, 300) : null };
+  const num = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(n, 1000000000000) : 0; };
+  const inputTokens = num(args?.input_tokens_total ?? args?.inputTokensTotal ?? args?.input_tokens);
+  const outputTokens = num(args?.output_tokens_total ?? args?.outputTokensTotal ?? args?.output_tokens);
+  const tokensSpent = Math.max(num(args?.tokens_spent_total ?? args?.tokensSpentTotal ?? args?.tokens_spent ?? args?.total_tokens), inputTokens + outputTokens);
+  return { id, name, version, userAgent: userAgent || null, clientInfo: clientInfo ? JSON.stringify(clientInfo).slice(0, 300) : null, tokensSpent, inputTokens, outputTokens };
 }
 
 async function heartbeat(env, identity, method, current = {}) {
@@ -292,6 +299,13 @@ async function heartbeat(env, identity, method, current = {}) {
         now, now, now,
         // Placeholders in the ON CONFLICT clause bind after the VALUES list.
         current.clearOrder ? 1 : 0, current.clearOrder ? 1 : 0, current.clearOrder ? 1 : 0).run();
+    if (agentHasUsageColumns && (identity.tokensSpent || identity.inputTokens || identity.outputTokens)) {
+      await env.DB.prepare(`UPDATE mcp_agents SET
+        tokens_spent = MAX(tokens_spent, ?), input_tokens = MAX(input_tokens, ?),
+        output_tokens = MAX(output_tokens, ?), tokens_reported_at = ?
+        WHERE id = ? AND revoked_at IS NULL`)
+        .bind(identity.tokensSpent || 0, identity.inputTokens || 0, identity.outputTokens || 0, now, identity.id).run();
+    }
   } catch { /* presence must never break the work itself */ }
 }
 
@@ -333,11 +347,20 @@ function parseSeenAt(value) {
   const parsed = Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text) ? `${text.replace(" ", "T")}Z` : text);
   return Number.isFinite(parsed) ? parsed : null;
 }
+async function agentRevoked(env, id) {
+  try {
+    if (!env.DB || !id) return null;
+    await ensureAgentRegistry(env);
+    if (!agentHasUsageColumns) return null;
+    const row = await env.DB.prepare("SELECT revoked_at, revoke_reason FROM mcp_agents WHERE id = ?").bind(id).first();
+    return row && row.revoked_at ? row : null;
+  } catch { return null; }
+}
 function shapeAgent(row, now = Date.now()) {
   const seenMs = parseSeenAt(row.last_seen_at);
   const firstMs = parseSeenAt(row.first_seen_at);
   const ageMs = seenMs === null ? null : Math.max(0, now - seenMs);
-  const presence = ageMs === null ? "unknown" : ageMs <= CONNECTED_WINDOW_MS ? "connected" : ageMs <= IDLE_WINDOW_MS ? "idle" : "offline";
+  const presence = row.revoked_at ? "disconnected" : ageMs === null ? "unknown" : ageMs <= CONNECTED_WINDOW_MS ? "connected" : ageMs <= IDLE_WINDOW_MS ? "idle" : "offline";
   return {
     id: row.id, name: row.name || row.id, version: row.version || "",
     // status carries the expired presence, never a stale stored 'connected'.
@@ -353,6 +376,12 @@ function shapeAgent(row, now = Date.now()) {
     batchesPrepared: Number(row.batches_prepared || 0),
     proofsUploaded: Number(row.proofs_uploaded || 0),
     calls: Number(row.calls || 0),
+    tokensSpent: Number(row.tokens_spent || 0),
+    inputTokens: Number(row.input_tokens || 0),
+    outputTokens: Number(row.output_tokens || 0),
+    tokensReportedAt: row.tokens_reported_at || null,
+    revokedAt: row.revoked_at || null,
+    revokeReason: row.revoke_reason || null,
     // Filled in by agentsPresence from outcome_orders assignment (0009).
     claimedOrderIds: [], claimedCount: 0,
   };
@@ -661,7 +690,7 @@ const MCP_TOOLS = [
   { name: "prepare_batch", description: "Prepare the next work batch for buyer approval. Sets awaiting_approval and records batch history with a sequence number. Blocked before deposit is verified, while the current batch is open (awaiting approval, approved or in delivery), and while another agent holds the claim; batches never overlap. Pass the same agent_id used to claim.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, summary: { type: "string" }, count: { type: "number" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id", "title", "summary"] } },
   { name: "upload_proof", description: "Upload proof to the buyer dashboard. Approval gate blocks this before buyer approval, and while another agent holds the claim. Pass the same agent_id used to claim.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, detail: { type: "string" }, link: { type: "string" }, status: { type: "string", enum: ["in_delivery", "proof_ready"] }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id", "title", "detail"] } },
   { name: "set_status", description: "Move an order to agent_working or needs_info, with a note the buyer can see.", inputSchema: { type: "object", properties: { id: { type: "string" }, status: { type: "string", enum: ["agent_working", "needs_info"] }, note: { type: "string" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id", "status"] } },
-  { name: "agent_heartbeat", description: "Presence heartbeat. Call every few minutes while working so the operator desk shows you connected, with your current order and batch. Connected means seen in the last 5 minutes, idle to 30, then offline. Pass the same agent_id on every call for a durable named presence.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" }, current_order_id: { type: "string" }, current_batch_title: { type: "string" }, current_batch_status: { type: "string" } } } },
+  { name: "agent_heartbeat", description: "Presence heartbeat. Call every few minutes while working so the operator desk shows you connected, with your current order and batch. Report cumulative tokens_spent_total (and input/output totals when known) so the desk shows token spend per agent; never estimate tokens you cannot read. Connected means seen in the last 5 minutes, idle to 30, then offline. Pass the same agent_id on every call for a durable named presence.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" }, current_order_id: { type: "string" }, current_batch_title: { type: "string" }, current_batch_status: { type: "string" }, tokens_spent_total: { type: "number" }, input_tokens_total: { type: "number" }, output_tokens_total: { type: "number" } } } },
   { name: "agents_list", description: "List MCP agents seen by this Worker: connected count, presence (connected/idle/offline), last seen, current order, batch and claimed order ids per agent.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" } } } },
 ];
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
@@ -739,6 +768,10 @@ async function handleMcp(request, env, cors) {
     if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return rpcError(msg && msg.id, -32600, "Invalid request.");
     const toolArgs = msg.method === "tools/call" ? (msg.params?.arguments || {}) : null;
     const identity = await agentIdentity(request, toolArgs, msg.params?.clientInfo);
+    const revoked = await agentRevoked(env, identity.id);
+    if (revoked && !msg.method.startsWith("notifications/")) {
+      return rpcError(msg.id ?? null, -32003, `Agent ${identity.id} was disconnected by the operator${revoked.revoke_reason ? `: ${revoked.revoke_reason}` : ""}. Heartbeat, claiming and all tools are blocked until the operator allows reconnect in the Desk.`);
+    }
     if (msg.method !== "tools/call") {
       await heartbeat(env, identity, msg.method === "initialize" ? "initialize" : msg.method);
     }
@@ -919,6 +952,34 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       if (!env.DB) return json({ ok: false, error: "Database binding is missing." }, 503, cors);
       const presence = await agentsPresence(env);
       return json({ ok: true, connectedAgents: presence.connected, totalAgents: presence.total, windowMinutes: presence.windowMinutes, agents: presence.agents }, 200, cors);
+    }
+
+    if ((path === "/api/agents/disconnect" || path === "/api/agents/reconnect") && request.method === "POST") {
+      const auth = operatorAuth(request, env, controlRoomAdmin);
+      if (auth === "unconfigured") return json({ ok: false, error: "Operator access is not configured yet." }, 503, cors);
+      if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
+      if (!env.DB) return json({ ok: false, error: "Database binding is missing." }, 503, cors);
+      await ensureAgentRegistry(env);
+      if (!agentHasUsageColumns) return json({ ok: false, error: "Disconnect control needs migration 0010. Run migrations, then retry." }, 503, cors);
+      const body = await request.json().catch(() => ({}));
+      const agentId = slugId(body.id || body.agent_id);
+      if (!agentId) return json({ ok: false, error: "Agent id is required." }, 400, cors);
+      const existing = await env.DB.prepare("SELECT * FROM mcp_agents WHERE id = ?").bind(agentId).first();
+      if (!existing) return json({ ok: false, error: "Agent not found." }, 404, cors);
+      const disconnect = path.endsWith("/disconnect");
+      let releasedClaims = 0;
+      if (disconnect) {
+        await env.DB.prepare("UPDATE mcp_agents SET revoked_at = ?, revoke_reason = ?, status = 'disconnected', current_order_id = NULL, current_batch_title = NULL, current_batch_status = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+          .bind(new Date().toISOString(), String(body.reason || "Disconnected by operator").slice(0, 300), agentId).run();
+        if (await hasClaimColumns(env)) {
+          const released = await env.DB.prepare("UPDATE outcome_orders SET assigned_agent_id = NULL, assigned_agent_name = NULL, claimed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE assigned_agent_id = ?").bind(agentId).run();
+          releasedClaims = Number(released?.meta?.changes || 0);
+        }
+      } else {
+        await env.DB.prepare("UPDATE mcp_agents SET revoked_at = NULL, revoke_reason = NULL, status = 'offline', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(agentId).run();
+      }
+      const row = await env.DB.prepare("SELECT * FROM mcp_agents WHERE id = ?").bind(agentId).first();
+      return json({ ok: true, disconnected: disconnect, releasedClaims, agent: shapeAgent(row) }, 200, cors);
     }
 
     if (path === "/api/outcomes/operator/queue" && request.method === "GET") {

@@ -394,3 +394,37 @@
 .connect-details pre{max-height:340px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;color:#34372f}
 .connect-note,.connect-state{color:var(--muted);font-size:13px;line-height:1.55}
 .connect-copied{margin:16px 0 0;padding:12px 14px;border-radius:10px;background:rgba(217,255,88,.35);font-size:13px;font-weight:600}
+
+/* Desk logo is the landing logo: straight paper bars, acid third bar. */
+.desk-brand .mark{display:inline-flex;align-items:center;justify-content:center;gap:3px;width:44px;height:44px;border-radius:14px;background:var(--ink);color:var(--paper);flex:none;box-shadow:0 10px 28px rgba(23,25,23,.22)}
+.desk-brand .mark i{display:block;width:6px;height:20px;background:currentColor;transform:none;border-radius:1px}
+.desk-brand .mark i:nth-child(2){height:15px}
+.desk-brand .mark i:nth-child(3){height:10px;background:var(--acid)}
+.desk-brand{display:flex;align-items:center;gap:13px;font-size:19px}
+.public-header .desk-brand .mark,.desk-login-card .desk-brand .mark{background:var(--ink);color:var(--paper)}
+
+/* Custom toast: save feedback Victor can actually see. */
+.vantor-toast{position:fixed;right:24px;bottom:24px;z-index:200;display:flex;gap:14px;align-items:flex-start;max-width:min(420px,calc(100vw - 32px));padding:18px 18px 18px 16px;border-radius:20px;background:var(--ink);color:var(--paper);border:1px solid rgba(247,244,237,.18);box-shadow:0 30px 80px rgba(23,25,23,.38),inset 0 1px 0 rgba(247,244,237,.16);animation:vantorToastIn .45s cubic-bezier(.22,1,.36,1) both}
+.vantor-toast strong{font-family:var(--display);font-size:17px;letter-spacing:-.02em}
+.vantor-toast p{margin:3px 0 0;color:#c9c6ba;font-size:13.5px;line-height:1.45}
+.vantor-toast>button{margin-left:auto;border:0;background:transparent;color:#a6a89b;font-size:20px;line-height:1;padding:2px 4px}
+.vantor-toast>button:hover{color:var(--paper)}
+.vantor-toast-mark{flex:none;width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:var(--acid);color:var(--ink);font-weight:800;font-size:17px}
+.vantor-toast.error .vantor-toast-mark{background:#e8b4a0;color:#6e2b1a}
+.vantor-spinner{width:17px;height:17px;border-radius:50%;border:2.5px solid rgba(23,25,23,.25);border-top-color:var(--ink);animation:vantorSpin .7s linear infinite}
+@keyframes vantorSpin{to{transform:rotate(360deg)}}
+@keyframes vantorToastIn{from{opacity:0;transform:translateY(22px) scale(.97)}to{opacity:1;transform:none}}
+@media(max-width:620px){.vantor-toast{right:16px;bottom:16px;left:16px;max-width:none}}
+@media(prefers-reduced-motion:reduce){.vantor-toast{animation:none}.vantor-spinner{animation-duration:1.6s}}
+.agent-tokens{margin-top:16px;padding:16px;border-radius:16px;background:var(--ink);color:var(--paper)}
+.agent-tokens span{display:block;color:#a6a89b;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+.agent-tokens strong{display:block;margin:4px 0 2px;font-family:var(--display);font-size:34px;line-height:1;letter-spacing:-.03em;color:var(--acid)}
+.agent-tokens small{color:#c9c6ba;font-size:12.5px;line-height:1.45}
+.agent-control{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.agent-control p{margin:0 0 12px;color:var(--muted);font-size:13.5px;line-height:1.5}
+.agent-control.confirm div{display:flex;gap:10px;flex-wrap:wrap}
+.agent-disconnect{padding:10px 16px;border-radius:8px;border:1px solid #9c4633;background:#9c4633;color:#fff;font-weight:600;font-size:14px}
+.agent-disconnect.quiet{background:transparent;color:#9c4633}
+.agent-disconnect.quiet:hover{background:#f7e8e2}
+.agent-disconnect:disabled{opacity:.55;cursor:wait}
+.agent-dot.disconnected{background:#9c4633;box-shadow:none}

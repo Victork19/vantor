@@ -27,6 +27,7 @@ const Mark = () => <span className="mark" aria-hidden="true"><i /><i /><i /></sp
 function useMotion(hash: string) {
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    let cleanupPointer: (() => void) | undefined
     const ctx = gsap.context(() => {
       const tl = gsap.timeline({ defaults: { ease: 'power3.out' } })
       tl.from('.hero-line span', { yPercent: 115, duration: 1.05, stagger: .12 })
@@ -50,9 +51,10 @@ function useMotion(hash: string) {
         gsap.from(step, { x: 70, opacity: 0, duration: .9, ease: 'power3.out', scrollTrigger: { trigger: step, start: 'top 84%' } })
       })
       gsap.to('.guardrail-giant', { xPercent: -18, ease: 'none', scrollTrigger: { trigger: '.outcome-guardrail', start: 'top bottom', end: 'bottom top', scrub: 1 } })
+      const hero=document.querySelector<HTMLElement>('.outcome-hero'); const onMove=(e:PointerEvent)=>{ if(!hero) return; const r=hero.getBoundingClientRect(); hero.style.setProperty('--mx',String((e.clientX-r.left)/r.width-.5)); hero.style.setProperty('--my',String((e.clientY-r.top)/r.height-.5)) }; hero?.addEventListener('pointermove',onMove); cleanupPointer=()=>hero?.removeEventListener('pointermove',onMove)
       gsap.to('.scroll-progress i', { scaleX: 1, ease: 'none', scrollTrigger: { start: 0, end: 'max', scrub: .3 } })
     })
-    return () => ctx.revert()
+    return () => { cleanupPointer?.(); ctx.revert() }
   }, [hash])
 }
 
@@ -120,14 +122,14 @@ function HomePage({ offers, bundle, onNavigate, proof }: { offers: Offer[]; bund
         </ul>
       </div>
       <aside className="hero-console" aria-label="How an outcome pilot moves">
-        <div className="console-head"><span><i /> Live work loop</span><span>Approval gated</span></div>
+        <div className="console-head"><span>Work loop</span><span>Approval gated</span></div>
         <div className="console-title">The list becomes<br /><em>movement.</em></div>
         <div className="console-rows">
           <div className="console-row"><b>01</b><div><strong>List received</strong><span>Enquiries, debtors, parcels, documents</span></div><em>Queued</em></div>
           <div className="console-row active"><b>02</b><div><strong>Batch prepared</strong><span>Nothing sends in your name yet</span></div><em>Approve</em></div>
           <div className="console-row"><b>03</b><div><strong>Proof uploaded</strong><span>Sent, replied, booked, matched</span></div><em>Inspect</em></div>
         </div>
-        <div className="console-foot"><span>Agent working</span><span className="console-pulse">Proof next</span></div>
+        <div className="console-foot"><span>Agent working</span><span>Proof next</span></div>
       </aside>
     </section>
     <div className="outcome-ticker" aria-hidden="true"><div><span>Admissions</span><span>Fee collection</span><span>Delivery recovery</span><span>Document chase</span><span>Dead list revival</span><span>Admissions</span><span>Fee collection</span><span>Delivery recovery</span><span>Document chase</span><span>Dead list revival</span></div></div>

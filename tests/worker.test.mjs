@@ -596,3 +596,43 @@ test("MCP connection pack is admin-only and copy-ready", async () => {
   assert.ok(pack.json.prompt.includes("agent_heartbeat"));
   assert.ok(pack.json.tools.includes("upload_proof"));
 });
+
+test("agent tokens reported per agent; disconnect revokes heartbeat and claim, reconnect restores", async () => {
+  const { env, db } = makeEnv();
+  await seedOrder(db);
+  const beat = await mcp(env, "tools/call", {
+    name: "agent_heartbeat",
+    arguments: { agent_id: "token-agent", agent_name: "Token Agent", tokens_spent_total: 12500, input_tokens_total: 9000, output_tokens_total: 3500 },
+  });
+  assert.equal(toolResult(beat).ok, true);
+  const listed = toolResult(beat).agents.find((a) => a.id === "token-agent");
+  assert.equal(listed.tokensSpent, 12500);
+  assert.equal(listed.inputTokens, 9000);
+  assert.equal(listed.outputTokens, 3500);
+  // A stale lower report never rewinds spend.
+  const stale = await mcp(env, "tools/call", {
+    name: "agent_heartbeat",
+    arguments: { agent_id: "token-agent", agent_name: "Token Agent", tokens_spent_total: 10 },
+  });
+  assert.equal(toolResult(stale).agents.find((a) => a.id === "token-agent").tokensSpent, 12500);
+  const claim = await mcp(env, "tools/call", { name: "claim_next", arguments: { agent_id: "token-agent", agent_name: "Token Agent" } });
+  assert.equal(toolResult(claim).claimed, true);
+  const disconnected = await call(env, "/api/agents/disconnect", {
+    method: "POST", headers: { Authorization: "Bearer test-operator-key" },
+    body: { id: "token-agent", reason: "Operator test disconnect" },
+  });
+  assert.equal(disconnected.status, 200);
+  assert.equal(disconnected.json.agent.presence, "disconnected");
+  assert.equal(disconnected.json.releasedClaims, 1);
+  const blockedBeat = await mcp(env, "tools/call", { name: "agent_heartbeat", arguments: { agent_id: "token-agent", agent_name: "Token Agent" } });
+  assert.match(blockedBeat.json.error.message, /disconnected by the operator/);
+  const blockedClaim = await mcp(env, "tools/call", { name: "claim_next", arguments: { agent_id: "token-agent", agent_name: "Token Agent" } });
+  assert.match(blockedClaim.json.error.message, /blocked/);
+  const reconnected = await call(env, "/api/agents/reconnect", {
+    method: "POST", headers: { Authorization: "Bearer test-operator-key" }, body: { id: "token-agent" },
+  });
+  assert.equal(reconnected.status, 200);
+  assert.equal(reconnected.json.agent.revokedAt, null);
+  const beatAgain = await mcp(env, "tools/call", { name: "agent_heartbeat", arguments: { agent_id: "token-agent", agent_name: "Token Agent" } });
+  assert.equal(toolResult(beatAgain).ok, true);
+});
