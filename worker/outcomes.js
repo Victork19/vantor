@@ -19,6 +19,56 @@ const OFFERS = [
 ];
 const BUNDLE = { name: "School bundle: admissions plus fee collection", pilotNgn: 125000, depositNgn: 62500, pilotUsd: 83, subNgn: [150000, 200000], subUsd: [149, 199], subNote: "per month across the year" };
 
+let catalogReady;
+const catalogPayload = (offer) => ({
+  slug: offer.slug, rank: Number(offer.rank || 1), name: String(offer.name || '').slice(0, 160),
+  outcome: String(offer.outcome || '').slice(0, 600), pain: String(offer.pain || '').slice(0, 1200),
+  buyer: String(offer.buyer || '').slice(0, 240), scope: String(offer.scope || '').slice(0, 240),
+  pilotNgn: Math.max(0, Number(offer.pilotNgn || 0)), depositNgn: Math.max(0, Number(offer.depositNgn || 0)),
+  pilotUsd: Math.max(0, Number(offer.pilotUsd || 0)), subNgn: [Math.max(0, Number(offer.subNgn?.[0] || 0)), Math.max(0, Number(offer.subNgn?.[1] || 0))],
+  subUsd: [Math.max(0, Number(offer.subUsd?.[0] || 0)), Math.max(0, Number(offer.subUsd?.[1] || 0))],
+  subNote: String(offer.subNote || '').slice(0, 160), included: Array.isArray(offer.included) ? offer.included.slice(0, 20) : [],
+  notIncluded: Array.isArray(offer.notIncluded) ? offer.notIncluded.slice(0, 20) : [], proof: Array.isArray(offer.proof) ? offer.proof.slice(0, 20) : [],
+  youSupply: String(offer.youSupply || '').slice(0, 600), bundle: Boolean(offer.bundle), active: offer.active === false ? 0 : 1,
+});
+const catalogRow = (row) => ({
+  slug: row.slug, rank: Number(row.rank), name: row.name, outcome: row.outcome, pain: row.pain || '', buyer: row.buyer || '', scope: row.scope || '',
+  pilotNgn: Number(row.pilot_ngn), depositNgn: Number(row.deposit_ngn), pilotUsd: Number(row.pilot_usd),
+  subNgn: [Number(row.sub_ngn_low), Number(row.sub_ngn_high)], subUsd: [Number(row.sub_usd_low), Number(row.sub_usd_high)], subNote: row.sub_note || '',
+  included: JSON.parse(row.included_json || '[]'), notIncluded: JSON.parse(row.not_included_json || '[]'), proof: JSON.parse(row.proof_json || '[]'),
+  youSupply: row.you_supply || '', bundle: Boolean(row.bundle), active: Boolean(row.active),
+});
+async function ensureCatalog(env) {
+  if (!env.DB) return;
+  if (!catalogReady) {
+    catalogReady = env.DB.prepare(`CREATE TABLE IF NOT EXISTS outcome_catalog (
+      slug TEXT PRIMARY KEY, rank INTEGER NOT NULL DEFAULT 1, name TEXT NOT NULL, outcome TEXT NOT NULL,
+      pain TEXT NOT NULL DEFAULT '', buyer TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL DEFAULT '',
+      pilot_ngn INTEGER NOT NULL DEFAULT 0, deposit_ngn INTEGER NOT NULL DEFAULT 0, pilot_usd INTEGER NOT NULL DEFAULT 0,
+      sub_ngn_low INTEGER NOT NULL DEFAULT 0, sub_ngn_high INTEGER NOT NULL DEFAULT 0, sub_usd_low INTEGER NOT NULL DEFAULT 0,
+      sub_usd_high INTEGER NOT NULL DEFAULT 0, sub_note TEXT NOT NULL DEFAULT '', included_json TEXT NOT NULL DEFAULT '[]',
+      not_included_json TEXT NOT NULL DEFAULT '[]', proof_json TEXT NOT NULL DEFAULT '[]', you_supply TEXT NOT NULL DEFAULT '',
+      bundle INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`).run().then(async () => {
+      const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM outcome_catalog').first();
+      if (Number(count?.count || 0)) return;
+      const statements = OFFERS.map((offer) => { const o = catalogPayload(offer); return env.DB.prepare(`INSERT INTO outcome_catalog
+        (slug, rank, name, outcome, pain, buyer, scope, pilot_ngn, deposit_ngn, pilot_usd, sub_ngn_low, sub_ngn_high, sub_usd_low, sub_usd_high, sub_note, included_json, not_included_json, proof_json, you_supply, bundle, active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(o.slug, o.rank, o.name, o.outcome, o.pain, o.buyer, o.scope, o.pilotNgn, o.depositNgn, o.pilotUsd, o.subNgn[0], o.subNgn[1], o.subUsd[0], o.subUsd[1], o.subNote, JSON.stringify(o.included), JSON.stringify(o.notIncluded), JSON.stringify(o.proof), o.youSupply, o.bundle ? 1 : 0, o.active); });
+      if (statements.length) await env.DB.batch(statements);
+    }).catch((error) => { catalogReady = undefined; throw error; });
+  }
+  await catalogReady;
+}
+async function catalogOffers(env, includeInactive = false) {
+  if (!env.DB) return OFFERS;
+  try {
+    await ensureCatalog(env);
+    const rows = await env.DB.prepare(`SELECT * FROM outcome_catalog ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY rank ASC, name ASC`).all();
+    return rows.results?.length ? rows.results.map(catalogRow) : OFFERS;
+  } catch { return OFFERS; }
+}
+
 // country: [currency, symbol, units per USD, locale, round to nearest]
 // Rates table checked Dec 2026, rounded. Indicative display only.
 const CURRENCIES = {
@@ -46,7 +96,8 @@ const CURRENCIES = {
   IL:["ILS","₪",3.3,"he-IL",1],
 };
 
-function pricing(request) {
+async function pricing(request, env) {
+  const offers = await catalogOffers(env);
   const cfCountry = request.cf && typeof request.cf.country === "string" ? request.cf.country.toUpperCase() : "";
   const headerCountry = (request.headers.get("cf-ipcountry") || "").toUpperCase();
   const country = CURRENCIES[cfCountry] ? cfCountry : CURRENCIES[headerCountry] ? headerCountry : "US";
@@ -73,7 +124,7 @@ function pricing(request) {
     note: isNg
       ? "Prices in naira, as approved. Deposit is paid by direct checkout. Balance is due when your proof pack is delivered."
       : "Shown in your currency at an indicative rate. Deposit checkout charges the USD anchor; your bank converts. Balance is due when your proof pack is delivered.",
-    offers: OFFERS.map((o) => ({ slug: o.slug, ...priceSet(o) })),
+    offers: offers.map((o) => ({ slug: o.slug, ...priceSet(o) })),
     bundle: priceSet(BUNDLE),
   };
 }
@@ -283,7 +334,8 @@ const mcpResult = (payload, isError = false) => ({ content: [{ type: "text", tex
 
 async function mcpCallTool(env, name, args) {
   if (name === "list_outcomes") {
-    return mcpResult({ ok: true, offers: OFFERS.map((o) => ({ slug: o.slug, name: o.name, outcome: o.outcome, pilotNgn: o.pilotNgn, depositNgn: o.depositNgn, pilotUsd: o.pilotUsd })), bundle: BUNDLE });
+    const offers = await catalogOffers(env);
+    return mcpResult({ ok: true, offers: offers.map((o) => ({ slug: o.slug, name: o.name, outcome: o.outcome, pilotNgn: o.pilotNgn, depositNgn: o.depositNgn, pilotUsd: o.pilotUsd })), bundle: BUNDLE });
   }
   if (!env.DB) return mcpResult({ ok: false, error: "Database binding is missing. Nothing was read or stored." }, true);
   if (name === "queue_list") {
@@ -368,7 +420,7 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       }
       return json({
         ok: database === "connected", service: "vantorco-outcomes", database,
-        outcomes: OFFERS.length,
+        outcomes: (await catalogOffers(env)).length,
         checkout: env.BACHS_API_KEY ? "bachs-direct" : "not-configured",
         operatorDashboard: env.OPERATOR_KEY ? "key-protected" : "not-configured",
         mcp: env.OPERATOR_KEY ? "key-protected" : "not-configured",
@@ -376,16 +428,18 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
         time: new Date().toISOString(),
       }, database === "connected" ? 200 : 503, cors);
     }
-    if (path === "/api/outcomes/locale" && request.method === "GET") return json(pricing(request), 200, cors);
+    if (path === "/api/outcomes/locale" && request.method === "GET") return json(await pricing(request, env), 200, cors);
     if (path === "/api/outcomes/offers" && request.method === "GET") {
-      const p = pricing(request);
-      return json({ ok: true, currency: p.currency, note: p.note, bundle: { ...BUNDLE, ...p.bundle }, offers: OFFERS.map((o, i) => ({ ...o, ...p.offers[i] })) }, 200, cors);
+      const offers = await catalogOffers(env);
+      const p = await pricing(request, env);
+      return json({ ok: true, currency: p.currency, note: p.note, bundle: { ...BUNDLE, ...p.bundle }, offers: offers.map((o, i) => ({ ...o, ...p.offers[i] })) }, 200, cors);
     }
 
     if (path === "/api/outcomes/checkout" && request.method === "POST") {
       if (!env.DB) return json({ ok: false, error: "Database binding is missing. Nothing was stored." }, 503, cors);
       const body = await request.json().catch(() => ({}));
-      const offer = OFFERS.find((o) => o.slug === body.slug);
+      const offers = await catalogOffers(env);
+      const offer = offers.find((o) => o.slug === body.slug);
       const bundle = body.slug === "school-bundle";
       if (!offer && !bundle) return json({ ok: false, error: "Pick one of the five outcomes first." }, 400, cors);
       const chosen = bundle ? BUNDLE : offer;
@@ -398,8 +452,8 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       if (business.length < 2) return json({ ok: false, error: "Your school or business name is needed." }, 400, cors);
       if (details.length < 40) return json({ ok: false, error: "Tell us a little more: what list you hold, roughly how many names, and how you handle it today. 40 characters minimum." }, 400, cors);
       if (body.consent !== true) return json({ ok: false, error: "Approval gate consent is required: nothing sends in your name until you approve it." }, 400, cors);
-      const p = pricing(request);
-      const priced = bundle ? p.bundle : p.offers[OFFERS.indexOf(offer)];
+      const p = await pricing(request, env);
+      const priced = bundle ? p.bundle : p.offers[offers.indexOf(offer)];
       const isNg = p.country === "NG";
       const checkoutCurrency = isNg ? "NGN" : "USD";
       const depositMinor = isNg ? chosen.depositNgn * 100 : Math.round((chosen.pilotUsd / 2) * 100);
@@ -461,6 +515,28 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       await env.DB.prepare("UPDATE outcome_orders SET status = ?, decided_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(next, row.id).run();
       const fresh = await getOrder(env, row.id);
       return json({ ok: true, entry: shapeOrder(fresh, await proofFor(env, row.id), false) }, 200, cors);
+    }
+
+    if (path === "/api/outcomes/catalog" && (request.method === "GET" || request.method === "POST")) {
+      const auth = operatorAuth(request, env, controlRoomAdmin);
+      if (auth === "unconfigured") return json({ ok: false, error: "Operator dashboard is not configured yet." }, 503, cors);
+      if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
+      if (!env.DB) return json({ ok: false, error: "Database binding is missing." }, 503, cors);
+      await ensureCatalog(env);
+      if (request.method === "GET") return json({ ok: true, offers: await catalogOffers(env, true) }, 200, cors);
+      const body = await request.json().catch(() => ({}));
+      const slug = String(body.slug || "").trim().toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+      if (!slug) return json({ ok: false, error: "A product slug is required." }, 400, cors);
+      const current = await env.DB.prepare("SELECT * FROM outcome_catalog WHERE slug = ?").bind(slug).first();
+      const base = current ? catalogRow(current) : { slug, rank: 1, name: "New outcome", outcome: "", pain: "", buyer: "", scope: "", pilotNgn: 0, depositNgn: 0, pilotUsd: 0, subNgn: [0, 0], subUsd: [0, 0], subNote: "", included: [], notIncluded: [], proof: [], youSupply: "", bundle: false, active: true };
+      const o = catalogPayload({ ...base, ...body, slug, subNgn: body.subNgn || base.subNgn, subUsd: body.subUsd || base.subUsd, active: body.active !== false });
+      if (!o.name || !o.outcome || !o.pilotNgn || !o.depositNgn) return json({ ok: false, error: "Name, outcome, pilot price, and deposit are required." }, 400, cors);
+      await env.DB.prepare(`INSERT INTO outcome_catalog
+        (slug, rank, name, outcome, pain, buyer, scope, pilot_ngn, deposit_ngn, pilot_usd, sub_ngn_low, sub_ngn_high, sub_usd_low, sub_usd_high, sub_note, included_json, not_included_json, proof_json, you_supply, bundle, active, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(slug) DO UPDATE SET rank=excluded.rank, name=excluded.name, outcome=excluded.outcome, pain=excluded.pain, buyer=excluded.buyer, scope=excluded.scope, pilot_ngn=excluded.pilot_ngn, deposit_ngn=excluded.deposit_ngn, pilot_usd=excluded.pilot_usd, sub_ngn_low=excluded.sub_ngn_low, sub_ngn_high=excluded.sub_ngn_high, sub_usd_low=excluded.sub_usd_low, sub_usd_high=excluded.sub_usd_high, sub_note=excluded.sub_note, included_json=excluded.included_json, not_included_json=excluded.not_included_json, proof_json=excluded.proof_json, you_supply=excluded.you_supply, bundle=excluded.bundle, active=excluded.active, updated_at=CURRENT_TIMESTAMP`)
+        .bind(o.slug, o.rank, o.name, o.outcome, o.pain, o.buyer, o.scope, o.pilotNgn, o.depositNgn, o.pilotUsd, o.subNgn[0], o.subNgn[1], o.subUsd[0], o.subUsd[1], o.subNote, JSON.stringify(o.included), JSON.stringify(o.notIncluded), JSON.stringify(o.proof), o.youSupply, o.bundle ? 1 : 0, o.active).run();
+      return json({ ok: true, offer: o }, 200, cors);
     }
 
     if (path === "/api/agents" && request.method === "GET") {

@@ -9,9 +9,10 @@ type Invoice = {
   issueDate: string; dueDate: string; currency: string; items: LineItem[]; discount: number; tax: number
   charges: number; paid: number; status: InvoiceStatus; token: string; createdAt: string
 }
-type DeskView = 'overview' | 'invoices' | 'outcomes' | 'agents' | 'settings'
+type DeskView = 'overview' | 'invoices' | 'outcomes' | 'agents' | 'catalog' | 'settings'
 type Agent = { id: string; name: string; version?: string; status: string; currentAction?: string; lastError?: string; lastSeenAt: string; firstSeenAt: string }
 type OutcomeEntry = { id: string; offerName: string; business: string; name: string; email: string; status: string; statusLabel: string; pilotDisplay: string; depositDisplay: string; createdAt: string; operatorNote?: string }
+type CatalogOffer = { slug: string; rank: number; name: string; outcome: string; pain?: string; scope?: string; pilotNgn: number; depositNgn: number; pilotUsd: number; active: boolean; bundle?: boolean; subNote?: string }
 
 const STORAGE_KEY = 'vantor-desk-invoices-v1'
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
@@ -48,6 +49,7 @@ function statusFor(invoice: Invoice): InvoiceStatus {
 
 const Mark = () => <span className="desk-mark" aria-hidden="true"><i /><i /><i /></span>
 const Arrow = () => <span aria-hidden="true">↗</span>
+const Icon = ({ name }: { name: 'grid' | 'receipt' | 'settings' | 'queue' | 'network' | 'catalog' }) => <svg className="nav-icon-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{name === 'grid' && <><rect x="3" y="3" width="5" height="5" /><rect x="12" y="3" width="5" height="5" /><rect x="3" y="12" width="5" height="5" /><rect x="12" y="12" width="5" height="5" /></>}{name === 'receipt' && <><path d="M5 3h10v14l-2-1.5L10 17l-3-1.5L5 17V3Z" /><path d="M8 7h4M8 10h4" /></>}{name === 'settings' && <><circle cx="10" cy="10" r="3" /><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M15.7 4.3l-1.4 1.4M5.7 14.3l-1.4 1.4" /></>}{name === 'queue' && <><path d="M4 5h12M4 10h8M4 15h5" /><path d="m14 13 3 3-3 3" /></>}{name === 'network' && <><circle cx="10" cy="4" r="2" /><circle cx="4" cy="15" r="2" /><circle cx="16" cy="15" r="2" /><path d="m8.8 5.7-3.6 7.5M11.2 5.7l3.6 7.5M6 15h8" /></>}{name === 'catalog' && <><path d="M4 5h12M4 10h12M4 15h8" /><path d="M15 13v4M13 15h4" /></>}</svg>
 
 export function DeskRouter() {
   const path = window.location.pathname
@@ -88,6 +90,7 @@ function DeskApp() {
   const [agents, setAgents] = useState<Agent[]>([])
   const [outcomes, setOutcomes] = useState<OutcomeEntry[]>([])
   const [controlRoomError, setControlRoomError] = useState('')
+  const [catalog, setCatalog] = useState<CatalogOffer[]>([])
   const loadInvoices = () => deskApi('/api/invoices').then((rows) => { if (!Array.isArray(rows)) throw new Error('The Worker returned an invalid invoice response.') ; setInvoices(rows.map(fromApiInvoice)); setLoadError('') }).catch((error: Error) => setLoadError(error.message || 'Invoices could not be loaded.'))
   const loadControlRoom = async () => {
     setControlRoomError('')
@@ -99,10 +102,11 @@ function DeskApp() {
     if (outcomeResult.status === 'fulfilled') setOutcomes(Array.isArray(outcomeResult.value.entries) ? outcomeResult.value.entries : [])
     else { setOutcomes([]); setControlRoomError(outcomeResult.reason instanceof Error ? outcomeResult.reason.message : 'The outcomes queue could not be loaded.') }
   }
-  useEffect(() => { deskApi('/api/auth/me').then((result) => { setAuthenticated(Boolean(result.authenticated)); if (result.authenticated) { loadInvoices(); void loadControlRoom() } }).catch(() => setAuthenticated(false)) }, [])
+  const loadCatalog = async () => { try { const payload = await deskApi('/api/outcomes/catalog'); setCatalog(Array.isArray(payload.offers) ? payload.offers : []) } catch (error) { setControlRoomError(error instanceof Error ? error.message : 'The catalog could not be loaded.') } }
+  useEffect(() => { deskApi('/api/auth/me').then((result) => { setAuthenticated(Boolean(result.authenticated)); if (result.authenticated) { loadInvoices(); void loadControlRoom(); void loadCatalog() } }).catch(() => setAuthenticated(false)) }, [])
   const totals = useMemo(() => invoices.reduce((acc, invoice) => { const total = totalOf(invoice); const status = statusFor(invoice); acc.value += total; acc.received += invoice.paid; if (status === 'Paid') acc.paid += 1; if (status === 'Overdue') acc.overdue += 1; return acc }, { value: 0, received: 0, paid: 0, overdue: 0 }), [invoices])
   if (authenticated === null) return <div className="desk-loading">Checking secure workspace…</div>
-  if (!authenticated) return <LoginScreen onLogin={() => { setAuthenticated(true); loadInvoices() }} />
+  if (!authenticated) return <LoginScreen onLogin={() => { setAuthenticated(true); loadInvoices(); void loadControlRoom(); void loadCatalog() }} />
   const save = (next: Invoice[]) => setInvoices(next)
   const persistInvoice = async (invoice: Invoice) => { const saved = await deskApi('/api/invoices', { method: 'POST', body: JSON.stringify(invoice) }); const rows = await deskApi('/api/invoices'); setInvoices(rows.map((row: any) => { const next = fromApiInvoice(row); return next.id === saved.id ? { ...next, token: saved.token } : next })); setNotice(saved.status === 'Issued' ? 'Invoice issued and ready to share' : 'Draft invoice saved'); window.setTimeout(() => setNotice(''), 2600) }
   const visible = invoices.filter((invoice) => {
@@ -113,21 +117,22 @@ function DeskApp() {
   const ensureToken = async (invoice: Invoice) => { if (invoice.token) return invoice.token; const result = await deskApi(`/api/invoices/${invoice.id}/public-link`, { method: 'POST' }); setInvoices((current) => current.map((item) => item.id === invoice.id ? { ...item, token: result.token } : item)); return result.token }
   const copyLink = async (invoice: Invoice) => { try { if (!navigator.clipboard) throw new Error('Clipboard unavailable'); const invoiceToken = await ensureToken(invoice); await navigator.clipboard.writeText(`${window.location.origin}/invoice/${invoiceToken}`); setNotice('Public invoice link copied') } catch { setNotice('Copy failed — use the View link to copy it manually') } window.setTimeout(() => setNotice(''), 2400) }
   const openInvoice = async (invoice: Invoice) => { try { const invoiceToken = await ensureToken(invoice); window.location.href = `/invoice/${invoiceToken}` } catch { setNotice('Invoice link could not be generated') } }
-  const viewTitle = view === 'overview' ? 'Good morning, Victor.' : view === 'invoices' ? 'Invoices' : view === 'outcomes' ? 'Outcomes queue' : view === 'agents' ? 'Connected agents' : 'Settings'
-  const viewKicker = view === 'overview' ? 'Control room overview' : view === 'invoices' ? 'Invoice register' : view === 'outcomes' ? 'Operational delivery' : view === 'agents' ? 'MCP agent network' : 'Workspace configuration'
+  const viewTitle = view === 'overview' ? 'What needs attention.' : view === 'invoices' ? 'Invoices' : view === 'outcomes' ? 'Outcomes queue' : view === 'agents' ? 'Connected agents' : view === 'catalog' ? 'Outcome catalog' : 'Settings'
+  const viewKicker = view === 'overview' ? 'Control room' : view === 'invoices' ? 'Finance' : view === 'outcomes' ? 'Operational delivery' : view === 'agents' ? 'MCP agent network' : view === 'catalog' ? 'Products and pricing' : 'Workspace configuration'
   return <div className="desk-shell">
     <aside className="desk-sidebar">
       <a className="desk-brand" href="/"><Mark /><span>VANTORCO<br /><small>CONTROL ROOM</small></span></a>
       <div className="desk-nav-label">Workspace</div>
       <nav className="desk-nav" aria-label="Desk navigation">
-        <button className={view === 'overview' ? 'active' : ''} onClick={() => setView('overview')}><span>◫</span>Overview</button>
-        <button className={view === 'invoices' ? 'active' : ''} onClick={() => setView('invoices')}><span>▤</span>Invoices <b>{invoices.length}</b></button>
-        <button className={view === 'settings' ? 'active' : ''} onClick={() => setView('settings')}><span>⚙</span>Settings</button>
+        <button className={view === 'overview' ? 'active' : ''} onClick={() => setView('overview')}><span><Icon name="grid" /></span>Overview</button>
+        <button className={view === 'invoices' ? 'active' : ''} onClick={() => setView('invoices')}><span><Icon name="receipt" /></span>Invoices <b>{invoices.length}</b></button>
+        <button className={view === 'settings' ? 'active' : ''} onClick={() => setView('settings')}><span><Icon name="settings" /></span>Settings</button>
       </nav>
       <div className="desk-nav-label desk-module-label">Operations</div>
       <nav className="desk-nav desk-module-nav" aria-label="Operations navigation">
-        <button className={view === 'outcomes' ? 'active' : ''} onClick={() => setView('outcomes')}><span>↗</span>Outcomes <b>{outcomes.length}</b></button>
-        <button className={view === 'agents' ? 'active' : ''} onClick={() => setView('agents')}><span>◇</span>Agents <b>{agents.length}</b></button>
+        <button className={view === 'outcomes' ? 'active' : ''} onClick={() => setView('outcomes')}><span><Icon name="queue" /></span>Outcomes <b>{outcomes.length}</b></button>
+        <button className={view === 'agents' ? 'active' : ''} onClick={() => setView('agents')}><span><Icon name="network" /></span>Agents <b>{agents.length}</b></button>
+        <button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}><span><Icon name="catalog" /></span>Catalog <b>{catalog.length}</b></button>
       </nav>
       <div className="desk-side-bottom"><div className="desk-admin"><span>VK</span><div><strong>Vantor Admin</strong><small>Administrator</small></div><button aria-label="Account menu">···</button></div><a href="/">← Back to website</a></div>
     </aside>
@@ -135,21 +140,22 @@ function DeskApp() {
       <header className="desk-header"><div><p className="desk-kicker">{viewKicker}</p><h1>{viewTitle}</h1></div><div className="desk-header-actions"><span className="desk-live"><i /> Control room</span>{(view === 'overview' || view === 'invoices') && <button className="desk-primary" onClick={() => setShowCreate(true)}>＋ New invoice</button>}</div></header>
       {notice && <div className="desk-toast">{notice}</div>}
       {loadError && <div className="desk-alert">{loadError} <button onClick={loadInvoices}>Retry</button></div>}
-      {view === 'overview' && <Overview invoices={invoices} totals={totals} onOpen={() => setView('invoices')} onCreate={() => setShowCreate(true)} />}
+      {view === 'overview' && <Overview invoices={invoices} totals={totals} outcomes={outcomes} agents={agents} onOpen={() => setView('invoices')} onCreate={() => setShowCreate(true)} onOpenOutcomes={() => setView('outcomes')} onOpenAgents={() => setView('agents')} />}
       {view === 'invoices' && <InvoiceRegister invoices={visible} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} onIssue={issue} onCopy={copyLink} onCreate={() => setShowCreate(true)} />}
       {view === 'outcomes' && <OutcomesQueue entries={outcomes} error={controlRoomError} onRefresh={loadControlRoom} />}
       {view === 'agents' && <AgentsView agents={agents} error={controlRoomError} onRefresh={loadControlRoom} />}
+      {view === 'catalog' && <CatalogView offers={catalog} onSaved={loadCatalog} />}
       {view === 'settings' && <Settings />}
     </main>
     {showCreate && <CreateInvoice onClose={() => setShowCreate(false)} onSave={async (invoice) => { setNotice('Saving invoice…'); setShowCreate(false); setView('invoices'); try { await persistInvoice(invoice); setNotice('Invoice created successfully') } catch (error) { setNotice(error instanceof Error ? error.message : 'Invoice could not be created') } window.setTimeout(() => setNotice(''), 3000) }} />}
   </div>
 }
 
-function Overview({ invoices, totals, onOpen, onCreate }: { invoices: Invoice[]; totals: { value: number; received: number; paid: number; overdue: number }; onOpen: () => void; onCreate: () => void }) {
+function Overview({ invoices, totals, outcomes, agents, onOpen, onCreate, onOpenOutcomes, onOpenAgents }: { invoices: Invoice[]; totals: { value: number; received: number; paid: number; overdue: number }; outcomes: OutcomeEntry[]; agents: Agent[]; onOpen: () => void; onCreate: () => void; onOpenOutcomes: () => void; onOpenAgents: () => void }) {
   const outstanding = totals.value - totals.received
-  return <div className="desk-content"><section className="desk-welcome"><div><span className="desk-ornament">◒</span><h2>Keep the work<br /><em>moving.</em></h2><p>Your invoicing command centre. Issue clean invoices, follow the money and keep every client conversation in one place.</p></div><button className="desk-quiet-action" onClick={onCreate}>Create an invoice <Arrow /></button></section>
-    <section className="metric-grid" aria-label="Invoice totals"><Metric label="Total invoiced" value={money(totals.value)} note={`${invoices.length} invoice${invoices.length === 1 ? '' : 's'} issued`} /><Metric label="Received" value={money(totals.received)} tone="green" note={totals.paid ? `${totals.paid} paid in full` : 'No completed payments'} /><Metric label="Outstanding" value={money(outstanding)} tone="yellow" note={totals.overdue ? `${totals.overdue} overdue` : 'Nothing overdue'} /><Metric label="Paid invoices" value={String(totals.paid).padStart(2, '0')} note="Across all invoices" /></section>
-    <section className="desk-panel"><div className="desk-panel-head"><div><p className="desk-kicker">Latest movement</p><h3>Recent invoices</h3></div><button className="desk-text-button" onClick={onOpen}>View all invoices <Arrow /></button></div>{invoices.length ? <InvoiceTable invoices={invoices.slice(0, 5)} compact /> : <EmptyInvoices onCreate={onCreate} />}</section>
+  return <div className="desk-content"><section className="desk-welcome control-welcome"><div><span className="desk-ornament">◒</span><h2>Keep the work<br /><em>moving.</em></h2><p>One place to see what is waiting, what is moving, and what needs your decision next.</p></div><button className="desk-quiet-action" onClick={onOpenOutcomes}>Open outcome queue <Arrow /></button></section>
+    <section className="control-signal-grid" aria-label="Control room signals"><button onClick={onOpenOutcomes}><span>Outcome work</span><strong>{outcomes.length}</strong><small>active buyer records</small><b>Inspect queue ↗</b></button><button onClick={onOpenAgents}><span>Connected agents</span><strong>{agents.length}</strong><small>registered MCP agents</small><b>Open network ↗</b></button><button onClick={onOpen}><span>Invoices outstanding</span><strong>{money(outstanding)}</strong><small>{totals.overdue ? `${totals.overdue} overdue` : 'nothing overdue'}</small><b>View finance ↗</b></button></section>
+    <section className="desk-panel"><div className="desk-panel-head"><div><p className="desk-kicker">Finance stream</p><h3>Recent invoices</h3></div><button className="desk-text-button" onClick={onOpen}>View all invoices <Arrow /></button></div>{invoices.length ? <InvoiceTable invoices={invoices.slice(0, 5)} compact /> : <EmptyInvoices onCreate={onCreate} />}</section>
   </div>
 }
 
@@ -160,6 +166,22 @@ function OutcomesQueue({ entries, error, onRefresh }: { entries: OutcomeEntry[];
 function AgentsView({ agents, error, onRefresh }: { agents: Agent[]; error: string; onRefresh: () => Promise<unknown> }) {
   const live = agents.filter((agent) => Date.now() - new Date(agent.lastSeenAt).getTime() < 120000)
   return <div className="desk-content"><section className="control-intro agent-intro"><div><p className="desk-kicker">MCP agent network</p><h2>See who is<br /><em>connected.</em></h2><p>Agents announce themselves during MCP initialization. Last-seen, current tool, and connection state are recorded here without inventing activity.</p></div><div className="agent-signal"><span><i /> {live.length} live</span><button className="desk-secondary" onClick={() => void onRefresh()}>Refresh agents</button></div></section>{error && <div className="desk-alert" role="alert">{error}<button onClick={() => void onRefresh()}>Retry</button></div>}<section className="desk-panel"><div className="desk-panel-head"><div><p className="desk-kicker">{agents.length} registered</p><h3>Connected agents</h3></div><span className="desk-table-note">MCP / last seen</span></div>{error ? <div className="desk-empty"><div className="empty-glyph">!</div><h4>Agent registry unavailable.</h4><p>This is a Worker or database issue, not an empty agent network.</p></div> : agents.length ? <div className="agent-list">{agents.map((agent) => { const isLive = Date.now() - new Date(agent.lastSeenAt).getTime() < 120000; return <article className="agent-row" key={agent.id}><span className={`agent-dot ${isLive ? 'live' : ''}`} /><div><h4>{agent.name}</h4><p>{agent.version ? `v${agent.version} · ` : ''}{agent.currentAction || 'Waiting for activity'}</p></div><div className="agent-last"><b>{isLive ? 'Connected' : 'Idle'}</b><span>{dateLabel(agent.lastSeenAt)}</span></div></article>})}</div> : <div className="desk-empty"><div className="empty-glyph">◇</div><h4>No MCP agents registered.</h4><p>When an agent calls initialize, it will appear here with its last-seen status.</p></div>}</section></div>
+}
+
+function CatalogView({ offers, onSaved }: { offers: CatalogOffer[]; onSaved: () => Promise<void> }) {
+  const blank: CatalogOffer = { slug: '', rank: offers.length + 1, name: '', outcome: '', pain: '', scope: '', pilotNgn: 0, depositNgn: 0, pilotUsd: 0, active: true }
+  const [draft, setDraft] = useState<CatalogOffer | null>(null)
+  const [message, setMessage] = useState('')
+  const save = async () => {
+    if (!draft) return
+    setMessage('Saving catalog…')
+    try {
+      const payload = await deskApi('/api/outcomes/catalog', { method: 'POST', body: JSON.stringify(draft) })
+      if (!payload.ok) throw new Error(payload.error || 'Catalog update failed.')
+      setDraft(null); setMessage('Catalog saved. Public pricing will use this version.'); await onSaved()
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Catalog update failed.') }
+  }
+  return <div className="desk-content"><section className="control-intro catalog-intro"><div><p className="desk-kicker">Products and pricing</p><h2>Make the offer<br /><em>easy to buy.</em></h2><p>Change the price, sharpen the promise, or add a new outcome. The public marketplace reads this catalog.</p></div><button className="desk-primary" onClick={() => setDraft(blank)}>Add outcome</button></section>{message && <div className="desk-alert" role="status">{message}</div>}<section className="catalog-list">{offers.map((offer) => <article className={`catalog-row ${offer.active ? '' : 'inactive'}`} key={offer.slug}><div className="catalog-row-index">{String(offer.rank).padStart(2, '0')}</div><div className="catalog-row-main"><div><h3>{offer.name}</h3><p>{offer.outcome}</p></div><span className={`status ${offer.active ? 'status-paid' : 'status-draft'}`}>{offer.active ? 'Live' : 'Hidden'}</span></div><div className="catalog-row-price"><strong>₦{offer.pilotNgn.toLocaleString('en-NG')}</strong><span>₦{offer.depositNgn.toLocaleString('en-NG')} deposit</span></div><button className="desk-secondary" onClick={() => setDraft({ ...offer })}>Edit</button></article>)}</section>{draft && <div className="modal-backdrop"><section className="invoice-form-modal catalog-modal" role="dialog" aria-modal="true" aria-labelledby="catalog-editor-title"><header><div><p className="desk-kicker">Catalog editor</p><h2 id="catalog-editor-title">{draft.slug ? 'Edit outcome' : 'Add outcome'}</h2></div><button className="modal-close" onClick={() => setDraft(null)} aria-label="Close">×</button></header><div className="form-scroll"><div className="form-grid"><label>Slug<input value={draft.slug} onChange={(e) => setDraft({ ...draft, slug: e.target.value })} placeholder="fee-collection" disabled={Boolean(offers.find((item) => item.slug === draft.slug))} /></label><label>Rank<input type="number" min="1" value={draft.rank} onChange={(e) => setDraft({ ...draft, rank: Number(e.target.value) })} /></label><label className="span-2">Product name<input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Fee collection pilot" /></label><label className="span-2">Outcome promise<textarea rows={3} value={draft.outcome} onChange={(e) => setDraft({ ...draft, outcome: e.target.value })} placeholder="What changes for the buyer?" /></label><label className="span-2">Cost of inaction<textarea rows={3} value={draft.pain || ''} onChange={(e) => setDraft({ ...draft, pain: e.target.value })} placeholder="What keeps costing them money or time?" /></label><label>NGN pilot price<input type="number" min="0" value={draft.pilotNgn} onChange={(e) => setDraft({ ...draft, pilotNgn: Number(e.target.value) })} /></label><label>NGN deposit<input type="number" min="0" value={draft.depositNgn} onChange={(e) => setDraft({ ...draft, depositNgn: Number(e.target.value) })} /></label><label>USD anchor<input type="number" min="0" value={draft.pilotUsd} onChange={(e) => setDraft({ ...draft, pilotUsd: Number(e.target.value) })} /></label><label>Scope<input value={draft.scope || ''} onChange={(e) => setDraft({ ...draft, scope: e.target.value })} placeholder="14 days · up to 100 names" /></label><label className="outcome-consent span-2"><input type="checkbox" checked={draft.active} onChange={(e) => setDraft({ ...draft, active: e.target.checked })} /><span>Show this outcome in the public marketplace.</span></label></div></div><footer><span className="currency-note">Changes publish to the marketplace after save.</span><div><button className="desk-secondary" onClick={() => setDraft(null)}>Cancel</button><button className="desk-primary" onClick={() => void save()}>Save product</button></div></footer></section></div>}</div>
 }
 
 function Metric({ label, value, note, tone }: { label: string; value: string; note: string; tone?: string }) { return <article className={`metric-card ${tone || ''}`}><div className="metric-top"><span>{label}</span><i /></div><strong>{value}</strong><small>{note}</small></article> }

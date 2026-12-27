@@ -37,6 +37,7 @@ Marketplace buyers never get a desk invoice. Flow:
 - `POST /api/outcomes/approve` buyer approve or reject.
 - `GET /api/outcomes/operator/queue` operator queue, `OPERATOR_KEY`.
 - `POST /api/outcomes/operator/update` operator update, `OPERATOR_KEY`.
+- `GET /api/outcomes/catalog` and `POST /api/outcomes/catalog` authenticated catalog management for adding products and changing prices.
 - `POST /mcp` operator MCP, `OPERATOR_KEY` Bearer or `x-operator-key`.
 
 Approval gate is enforced in `worker/outcomes.js` shared by dashboard and

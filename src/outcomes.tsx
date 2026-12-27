@@ -47,10 +47,10 @@ function OutcomeShell({ children, onNavigate }: { children: React.ReactNode; onN
       <a className="brand" href="/" aria-label="Vantor home"><Mark /><span>VANTOR</span></a>
       <nav className="nav-links" aria-label="Outcomes navigation">
         <a href="#/" onClick={() => onNavigate('#/')}>Outcomes</a>
-        <a href="#/#how" onClick={() => onNavigate('#/#how')}>How it works</a>
+        <a href="#how" onClick={() => onNavigate('#how')}>How it works</a>
         <a href="#/status" onClick={() => onNavigate('#/status')}>My pilot</a>
       </nav>
-      <a className="nav-cta" href="#/#outcomes" onClick={() => onNavigate('#/#outcomes')}>Choose an outcome <Arrow /></a>
+      <a className="nav-cta" href="#outcomes" onClick={() => onNavigate('#outcomes')}>Choose an outcome <Arrow /></a>
     </header>
     {children}
     <footer className="outcomes-footer"><a className="brand" href="/"><Mark /><span>VANTOR</span></a><span>BUY THE OUTCOME · APPROVE THE WORK · SEE THE PROOF</span><a href="mailto:bigvik.dev@gmail.com">Contact <Arrow /></a></footer>
@@ -63,7 +63,7 @@ export function OutcomesPage() {
   const [bundle, setBundle] = useState(BUNDLE)
   const [currencyNote, setCurrencyNote] = useState('Prices in naira. Deposit is paid by direct checkout. Balance is due when your proof pack is delivered.')
   useEffect(() => { const onHash = () => setHash(window.location.hash || '#/'); window.addEventListener('hashchange', onHash); return () => window.removeEventListener('hashchange', onHash) }, [])
-  useEffect(() => { fetch(api('/api/outcomes/locale')).then((r) => r.ok ? r.json() : null).then((data) => { if (!data) return; setCurrencyNote(data.note); setOffers((current) => current.map((o) => ({ ...o, ...(data.offers || []).find((p: Partial<Offer>) => p.slug === o.slug) }))); setBundle((current) => ({ ...current, ...(data.bundle || {}) })) }).catch(() => undefined) }, [])
+  useEffect(() => { fetch(api('/api/outcomes/offers')).then((r) => r.ok ? r.json() : null).then((data) => { if (!data) return; setCurrencyNote(data.note); if (Array.isArray(data.offers) && data.offers.length) setOffers((current) => { const incoming = data.offers as Partial<Offer>[]; const merged = current.map((offer) => ({ ...offer, ...(incoming.find((item) => item.slug === offer.slug) || {}) })); return [...merged, ...incoming.filter((item) => !current.some((offer) => offer.slug === item.slug)) as Offer[]] }); setBundle((current) => ({ ...current, ...(data.bundle || {}) })) }).catch(() => undefined) }, [])
   useMotion(hash)
   const navigate = (next: string) => { window.location.hash = next }
   const path = hash.replace(/^#/, '').split('?')[0] || '/'
