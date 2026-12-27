@@ -4,6 +4,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import './styles.css'
 import './typing-fix.css'
 import { DeskRouter } from './desk'
+import { OutcomesPage } from './outcomes'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -39,6 +40,7 @@ const Mark = () => <span className="mark" aria-hidden="true"><i /><i /><i /></sp
 
 function App() {
   const path = window.location.pathname
+  if (path === '/outcomes' || path === '/outcomes/') return <OutcomesPage />
   if (path === '/desk' || path.startsWith('/invoice/')) return <DeskRouter />
   if (path === '/privacy' || path === '/terms') return <LegalPage type={path.slice(1) as 'privacy' | 'terms'} />
   if (path === '/contact') return <ContactPage />

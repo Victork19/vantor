@@ -1,10 +1,10 @@
 # VantorCo Outcomes marketplace
 
-Live page: `/outcomes/` on the Pages frontend. The page is a Vite entry
-(`outcomes/index.html`) so the build injects `VITE_API_BASE_URL`, the same
-existing desk Worker host on workers.dev that the desk uses and that holds
-the Bachs secrets. All outcomes API and MCP calls go to that Worker, never
-to a separate deployment. One marketplace, five outcome pilots plus the school bundle.
+Live page: `/outcomes/` on the Pages frontend. Outcomes is a first-class React
+surface inside the main Vantor app, using the same app bar, design tokens and
+Worker API as the rest of the product. All outcomes API and MCP calls go to
+the existing desk Worker, never to a separate deployment. One marketplace,
+five outcome pilots plus the school bundle.
 Prices approved 27 Dec 2026. Nigeria sees approved naira prices. Other
 countries see indicative conversion from USD anchors; deposit checkout charges
 the USD anchor and the buyer bank converts.
