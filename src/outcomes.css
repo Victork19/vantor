@@ -542,3 +542,17 @@ h1,h2,h3,.brand,.outcome-card h3,.work-name{font-family:var(--display);letter-sp
 @media(max-width:900px){.flag-grid{grid-template-columns:1fr}.also-name{min-width:0}.also-pain{display:none}}
 @media(max-width:620px){.flag-card{padding:26px 22px}.flag-price{grid-template-columns:1fr 1fr}.bundle-strip .outcome-card-cta{margin-left:0}.also-head{flex-direction:column;gap:6px}}
 .flag-actions .outcome-text-link{color:var(--ink);font-weight:650;text-decoration:underline;text-underline-offset:4px}
+
+/* Demo layout fix (Victor, 27 Dec 2026): cards centred in a max-width
+   container with real section padding at every width; only the Approve
+   button is clickable, the demo says so. */
+.signature-demo{padding:clamp(88px,10vw,140px) clamp(20px,6vw,96px)}
+.demo-head,.demo-cards{max-width:1280px;margin-left:auto;margin-right:auto}
+.demo-head{margin-bottom:56px}
+.demo-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;align-items:stretch;width:100%}
+.demo-card{cursor:default;padding:30px}
+.demo-inner{margin-top:24px}
+.demo-approve{cursor:pointer}
+.demo-head p strong{color:var(--ink)}
+@media(max-width:1020px){.demo-cards{grid-template-columns:1fr;max-width:640px}.demo-head{grid-template-columns:1fr;gap:28px}}
+@media(max-width:620px){.demo-card{padding:24px}.signature-demo{padding:72px 20px}}
