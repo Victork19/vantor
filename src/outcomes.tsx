@@ -58,9 +58,69 @@ function useMotion(hash: string) {
   }, [hash])
 }
 
+/* Adaptive app bar contrast, Victor 27 Dec: white background behind the bar
+   means black text, dark background means white text, always visible. The bar
+   samples what is actually behind it on scroll and flips its theme. */
+function useNavContrast() {
+  const [onLight, setOnLight] = useState(false)
+  useEffect(() => {
+    let frame = 0
+    const luminance = (color: string) => {
+      const parts = color.match(/[\d.]+/g)?.map(Number) || []
+      if (parts.length < 3 || (parts[3] !== undefined && parts[3] < 0.55)) return null
+      const [r, g, b] = parts.slice(0, 3).map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4) })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const sample = (x: number, y: number, nav: Element) => {
+      for (const el of document.elementsFromPoint(x, y)) {
+        if (nav.contains(el) || el.classList.contains('scroll-progress')) continue
+        let node: Element | null = el
+        while (node && node !== document.body) {
+          const style = getComputedStyle(node)
+          const lum = luminance(style.backgroundColor)
+          if (lum !== null) return lum > 0.32
+          /* Gradient sections (paper catalog) carry no background-color;
+             read the gradient stops instead of falling through to the shell. */
+          const stops = (style.backgroundImage.match(/rgba?\([^)]+\)/g) || [])
+            .map(luminance).filter((v) => v !== null) as number[]
+          if (stops.length) return stops.reduce((a, b) => a + b, 0) / stops.length > 0.32
+          node = node.parentElement
+        }
+        return null
+      }
+      return null
+    }
+    const check = () => {
+      frame = 0
+      const nav = document.querySelector('.outcomes-nav')
+      if (!nav) return
+      const rect = nav.getBoundingClientRect()
+      const y = rect.top + rect.height / 2
+      const votes = [rect.left + 90, rect.left + rect.width / 2, rect.right - 90]
+        .map((x) => sample(x, y, nav)).filter((v) => v !== null) as boolean[]
+      if (votes.length) setOnLight(votes.filter(Boolean).length > votes.length / 2)
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(check) }
+    check()
+    const timers = [120, 600].map((ms) => window.setTimeout(check, ms))
+    window.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
+    window.addEventListener('hashchange', schedule)
+    return () => {
+      if (frame) cancelAnimationFrame(frame)
+      timers.forEach((t) => window.clearTimeout(t))
+      window.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
+      window.removeEventListener('hashchange', schedule)
+    }
+  }, [])
+  return onLight
+}
+
 function OutcomeShell({ children, onNavigate }: { children: React.ReactNode; onNavigate: (hash: string) => void }) {
+  const navOnLight = useNavContrast()
   return <div className="outcomes-shell"><div className="scroll-progress" aria-hidden="true"><i /></div>
-    <header className="nav outcomes-nav">
+    <header className={`nav outcomes-nav ${navOnLight ? 'nav-on-light' : 'nav-on-dark'}`}>
       <a className="brand" href="/" aria-label="VantorCo home"><Mark /><span>VantorCo</span></a>
       <nav className="nav-links" aria-label="Outcomes navigation">
         <a href="#/" onClick={() => onNavigate('#/')}>Outcomes</a>
