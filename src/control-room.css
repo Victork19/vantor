@@ -437,3 +437,4 @@
 .mark i:nth-child(2){height:15px}
 .mark i:nth-child(3){height:10px;background:currentColor;box-shadow:none}
 .desk-brand .mark{align-items:center;padding-bottom:0}
+.mark i:nth-child(1){background:var(--acid)}

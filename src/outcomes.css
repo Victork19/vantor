@@ -556,3 +556,4 @@ h1,h2,h3,.brand,.outcome-card h3,.work-name{font-family:var(--display);letter-sp
 .demo-head p strong{color:var(--ink)}
 @media(max-width:1020px){.demo-cards{grid-template-columns:1fr;max-width:640px}.demo-head{grid-template-columns:1fr;gap:28px}}
 @media(max-width:620px){.demo-card{padding:24px}.signature-demo{padding:72px 20px}}
+.mark i:nth-child(1){background:var(--acid)}
