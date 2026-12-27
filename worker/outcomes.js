@@ -587,7 +587,12 @@ function shapeOrder(row, proof, full, batches) {
     out.assignedAgentId = assignment ? assignment.agentId : null;
     out.assignedAgentName = assignment ? assignment.agentName : null;
     out.claimedAt = assignment ? assignment.claimedAt : null;
-  } else out.detailsPreview = String(row.details || "").slice(0, 240);
+  } else {
+    out.detailsPreview = String(row.details || "").slice(0, 240);
+    const a = assignmentOf(row);
+    const doing = { queued: a ? "Agent assigned, starting work" : "Waiting for an agent", agent_working: "Agent is preparing your batch", awaiting_approval: "Batch prepared, waiting for your approval", approved: "Approved, agent delivering", in_delivery: "Agent delivering approved work", proof_ready: "Proof uploaded", needs_info: "Agent needs one thing from you", rejected_by_user: "Batch rejected, agent revising" }[row.status] || row.status;
+    out.agentActivity = { agentName: a ? a.agentName : null, startedAt: a ? a.claimedAt : null, doing, updatedAt: row.updated_at };
+  }
   return out;
 }
 

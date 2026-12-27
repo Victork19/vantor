@@ -198,7 +198,7 @@ function OutcomesQueue({ entries, error, onRefresh, onUpdate }: { entries: Outco
       : sorted.length ? <div className="outcome-queue-list">{sorted.map((entry) => <article className="outcome-queue-row" key={entry.id}>
         <div className="outcome-queue-main">
           <div className="queue-title"><span className={`status ${statusTone(entry.status)}`}>{entry.statusLabel}</span><h4>{entry.offerName}</h4></div>
-          <p>{entry.business} · {entry.name} · {entry.email}</p>
+          <p>{entry.business} · {entry.name} · {entry.email}</p>{entry.assignment ? <p className="operator-note">Agent: {entry.assignment.agentName} · started {entry.assignment.claimedAt ? new Date(entry.assignment.claimedAt).toLocaleString() : 'just now'} · {entry.statusLabel}</p> : <p className="operator-note">No agent yet</p>}
           {(entry.currentBatch || entry.preparedBatch) && <div className="batch-block">
             <strong>{batchLine(entry)}{entry.currentBatch?.count ?? entry.preparedBatch?.count ? ` · ${entry.currentBatch?.count ?? entry.preparedBatch?.count} items` : ''}</strong>
             {(entry.currentBatch?.summary || entry.preparedBatch?.summary) && <p>{entry.currentBatch?.summary || entry.preparedBatch?.summary}</p>}
