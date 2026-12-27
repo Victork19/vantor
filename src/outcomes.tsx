@@ -30,15 +30,15 @@ function useMotion(hash: string) {
     let cleanupPointer: (() => void) | undefined
     const ctx = gsap.context(() => {
       const tl = gsap.timeline({ defaults: { ease: 'power3.out' } })
-      tl.from('.hero-line span', { yPercent: 115, duration: 1.05, stagger: .12 })
-        .from('.outcome-lede, .outcome-actions, .outcome-hero-points li', { y: 26, opacity: 0, duration: .8, stagger: .08 }, '-=.55')
-        .from('.hero-console', { y: 70, opacity: 0, rotate: 1.5, duration: 1 }, '-=.7')
-        .from('.console-row', { x: 34, opacity: 0, duration: .55, stagger: .1 }, '-=.55')
+      tl.from('.hero-line span', { yPercent: 115, duration: .95, stagger: .1 })
+        .from('.outcome-lede, .outcome-actions, .outcome-hero-points li', { y: 24, opacity: 0, duration: .75, stagger: .07 }, '-=.5')
+        .from('.hero-console', { y: 56, opacity: 0, rotate: 1.2, duration: .95 }, '-=.65')
+        .from('.console-row', { x: 24, opacity: 0, duration: .5, stagger: .07 }, '-=.5')
       gsap.to('.hero-orb-a', { yPercent: 42, xPercent: -18, ease: 'none', scrollTrigger: { trigger: '.outcome-hero', start: 'top top', end: 'bottom top', scrub: 1 } })
       gsap.to('.hero-orb-b', { yPercent: -55, xPercent: 24, ease: 'none', scrollTrigger: { trigger: '.outcome-hero', start: 'top top', end: 'bottom top', scrub: 1 } })
       gsap.to('.hero-giant', { xPercent: -22, ease: 'none', scrollTrigger: { trigger: '.outcome-hero', start: 'top top', end: 'bottom top', scrub: 1 } })
-      gsap.to('.hero-console', { y: -90, rotate: -1, ease: 'none', scrollTrigger: { trigger: '.outcome-hero', start: 'top top', end: 'bottom top', scrub: 1 } })
-      gsap.to('.outcome-hero-copy', { y: 70, opacity: .25, ease: 'none', scrollTrigger: { trigger: '.outcome-hero', start: 'top top', end: 'bottom top', scrub: 1 } })
+      gsap.to('.hero-console', { y: -56, rotate: -1, ease: 'none', scrollTrigger: { trigger: '.outcome-hero', start: 'top top', end: 'bottom top', scrub: 1 } })
+      gsap.to('.outcome-hero-copy', { y: 48, opacity: .3, ease: 'none', scrollTrigger: { trigger: '.outcome-hero', start: 'top top', end: 'bottom top', scrub: 1 } })
       gsap.utils.toArray<HTMLElement>('.scroll-reveal').forEach((el) => {
         gsap.from(el, { y: 56, opacity: 0, duration: .95, ease: 'power3.out', scrollTrigger: { trigger: el, start: 'top 86%' } })
       })
@@ -117,34 +117,37 @@ function useNavContrast() {
   return onLight
 }
 
-function OutcomeShell({ children, onNavigate }: { children: React.ReactNode; onNavigate: (hash: string) => void }) {
+function OutcomeShell({ children }: { children: React.ReactNode }) {
   const navOnLight = useNavContrast()
   return <div className="outcomes-shell"><div className="scroll-progress" aria-hidden="true"><i /></div>
     <header className={`nav outcomes-nav ${navOnLight ? 'nav-on-light' : 'nav-on-dark'}`}>
       <a className="brand" href="/" aria-label="VantorCo home"><Mark /><span>VantorCo</span></a>
       <nav className="nav-links" aria-label="Outcomes navigation">
-        <a href="#/" onClick={() => onNavigate('#/')}>Outcomes</a>
-        <a href="#/#how" onClick={() => onNavigate('#/#how')}>How it works</a>
+        <a href="/outcomes/">Outcomes</a>
+        <a href="/#demo">The loop</a>
         <a href="/#work">Work</a>
-        <a href="#/status" onClick={() => onNavigate('#/status')}>My pilot</a>
+        <a href="/outcomes/#/status">My pilot</a>
       </nav>
-      <a className="nav-cta" href="#outcomes" onClick={() => onNavigate('#outcomes')}>Choose an outcome</a>
+      <a className="nav-cta" href="/outcomes/">Choose an outcome</a>
     </header>
     {children}
     <footer className="outcomes-footer"><a className="brand" href="/"><Mark /><span>VantorCo</span></a><span>BUY THE OUTCOME · APPROVE THE WORK · SEE THE PROOF</span><a href="mailto:bigvik.dev@gmail.com">Contact</a></footer>
   </div>
 }
 
-export function OutcomesPage({ proof }: { proof?: React.ReactNode } = {}) {
+function path0(hash: string) { const p = hash.replace(/^#/, '').split('?')[0] || '/'; return p.startsWith('/outcome/') || p.startsWith('/start/') || p === '/status' || p === '/operator' ? p : 'home' }
+
+export function OutcomesPage({ proof, mode = 'catalog' }: { proof?: React.ReactNode; mode?: 'landing' | 'catalog' } = {}) {
   const [hash, setHash] = useState(window.location.hash || '#/')
   const [offers, setOffers] = useState(OFFERS)
   const [bundle, setBundle] = useState(BUNDLE)
   const [currencyNote, setCurrencyNote] = useState('Prices in naira. Deposit is paid by direct checkout. Balance is due when your proof pack is delivered.')
   useEffect(() => { const onHash = () => setHash(window.location.hash || '#/'); window.addEventListener('hashchange', onHash); return () => window.removeEventListener('hashchange', onHash) }, [])
   useEffect(() => { fetch(api('/api/outcomes/offers')).then((r) => r.ok ? r.json() : null).then((data) => { if (!data) return; setCurrencyNote(data.note); if (Array.isArray(data.offers) && data.offers.length) setOffers((current) => { const incoming = data.offers as Partial<Offer>[]; const merged = current.map((offer) => ({ ...offer, ...(incoming.find((item) => item.slug === offer.slug) || {}) })); return [...merged, ...incoming.filter((item) => !current.some((offer) => offer.slug === item.slug)) as Offer[]] }); setBundle((current) => ({ ...current, ...(data.bundle || {}) })) }).catch(() => undefined) }, [])
-  useMotion(hash)
+  const motionKey = path0(hash)
+  useMotion(motionKey)
   useEffect(() => {
-    const section = hash.match(/#(outcomes|how|work|clients|contact)$/)?.[1]
+    const section = hash.match(/#(outcomes|how|work|clients|contact|demo|story|start)$/)?.[1]
     if (!section) return
     const timer = window.setTimeout(() => document.getElementById(section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
     return () => window.clearTimeout(timer)
@@ -155,13 +158,13 @@ export function OutcomesPage({ proof }: { proof?: React.ReactNode } = {}) {
   let content: React.ReactNode
   if (path === '/status') content = <StatusPage onNavigate={navigate} />
   else if (path === '/operator') content = <OperatorPage />
-  else if (path.startsWith('/start/')) { const slug = path.split('/')[2]; const offer = slug === 'school-bundle' ? { ...offers[0], ...bundle, slug: 'school-bundle' } : offers.find((o) => o.slug === slug); content = offer ? <StartPage offer={offer} currencyNote={currencyNote} onNavigate={navigate} /> : <HomePage offers={offers} bundle={bundle} onNavigate={navigate} /> }
+  else if (path.startsWith('/start/')) { const slug = path.split('/')[2]; const offer = slug === 'school-bundle' ? { ...offers[0], ...bundle, slug: 'school-bundle' } : offers.find((o) => o.slug === slug); content = offer ? <StartPage offer={offer} currencyNote={currencyNote} onNavigate={navigate} /> : <CatalogPage offers={offers} bundle={bundle} onNavigate={navigate} /> }
   else if (selected) content = <DetailPage offer={selected} bundle={bundle} currencyNote={currencyNote} onNavigate={navigate} />
-  else content = <HomePage offers={offers} bundle={bundle} onNavigate={navigate} proof={proof} />
-  return <OutcomeShell onNavigate={navigate}>{content}</OutcomeShell>
+  else content = mode === 'landing' ? <LandingPage proof={proof} /> : <CatalogPage offers={offers} bundle={bundle} onNavigate={navigate} />
+  return <OutcomeShell>{content}</OutcomeShell>
 }
 
-function HomePage({ offers, bundle, onNavigate, proof }: { offers: Offer[]; bundle: typeof BUNDLE; onNavigate: (hash: string) => void; proof?: React.ReactNode }) {
+function LandingPage({ proof }: { proof?: React.ReactNode }) {
   return <main>
     <section className="outcome-hero">
       <div className="hero-orb hero-orb-a" aria-hidden="true" />
@@ -172,8 +175,8 @@ function HomePage({ offers, bundle, onNavigate, proof }: { offers: Offer[]; bund
         <h1><span className="hero-line"><span>Buy the outcome.</span></span><span className="hero-line"><span><em>Approve the work.</em></span></span></h1>
         <p className="outcome-lede">Bounded pilots for the operational work stuck on your desk. We work the list you already hold, you approve every batch before anything sends, and proof lands as the work moves.</p>
         <div className="outcome-actions">
-          <a className="button button-dark" href="#/#outcomes" onClick={() => onNavigate('#/#outcomes')}>Choose an outcome</a>
-          <a className="outcome-text-link" href="#/#how" onClick={() => onNavigate('#/#how')}>How it works</a>
+          <a className="button button-dark" href="/outcomes/">See the outcomes</a>
+          <a className="outcome-text-link" href="#demo">Watch the loop</a>
         </div>
         <ul className="outcome-hero-points">
           <li>You approve every batch</li>
@@ -193,6 +196,83 @@ function HomePage({ offers, bundle, onNavigate, proof }: { offers: Offer[]; bund
       </aside>
     </section>
     <div className="outcome-ticker" aria-hidden="true"><div><span>Admissions</span><span>Fee collection</span><span>Delivery recovery</span><span>Document chase</span><span>Dead list revival</span><span>Admissions</span><span>Fee collection</span><span>Delivery recovery</span><span>Document chase</span><span>Dead list revival</span></div></div>
+    <section className="landing-story" id="story">
+      <div className="scroll-reveal">
+        <h2>The work is already<br /><em>on your desk.</em></h2>
+      </div>
+      <div className="landing-story-copy scroll-reveal">
+        <p>Parents who enquired and heard nothing back. Fees still unpaid halfway through term. Parcels that failed and turned into angry calls. Documents that block month-end close. Leads you paid for, gone cold.</p>
+        <p>None of it needs another dashboard to stare at. It needs the list worked, in batches you approve, with proof you can check. That is the whole company.</p>
+        <a className="outcome-text-link landing-story-link" href="/outcomes/">See what can be removed from your desk</a>
+      </div>
+    </section>
+    <SignatureDemo />
+    <section className="landing-cta" id="start">
+      <div className="scroll-reveal">
+        <h2>Pick the problem<br /><em>to remove.</em></h2>
+        <p>Five bounded pilots. Fixed price, deposit to start, balance when the proof pack lands.</p>
+        <a className="button button-dark" href="/outcomes/">Choose an outcome</a>
+      </div>
+    </section>
+    {proof}
+  </main>
+}
+
+/* Signature demo: the approval loop, playable. Three workload cards, inner
+   panels inset from every edge, approve unlocks proof. */
+function SignatureDemo() {
+  const [approved, setApproved] = useState(false)
+  return <section className="signature-demo" id="demo">
+    <div className="demo-head scroll-reveal">
+      <h2>Nothing sends<br /><em>without you.</em></h2>
+      <p>This is the loop every pilot runs. Try the approval gate yourself.</p>
+    </div>
+    <div className={`demo-cards ${approved ? 'is-approved' : ''}`}>
+      <article className="demo-card scroll-reveal">
+        <div className="demo-card-top"><span className="stage-number">01</span><em>Queued</em></div>
+        <h3>Hand over the list.</h3>
+        <div className="demo-inner">
+          <div className="demo-row"><span>Parent enquiries</span><b>84 names</b></div>
+          <div className="demo-row"><span>Cleaned and segmented</span><b>By class</b></div>
+          <div className="demo-row"><span>Duplicates removed</span><b>6</b></div>
+        </div>
+      </article>
+      <article className="demo-card demo-card-approve scroll-reveal">
+        <div className="demo-card-top"><span className="stage-number">02</span><em>{approved ? 'Approved' : 'Waiting on you'}</em></div>
+        <h3>Approve the batch.</h3>
+        <div className="demo-inner">
+          <p className="demo-message">Good morning Mrs Adeyemi, you asked about Primary 3 admission last month. Tours run this Saturday at 10am. Shall I reserve you a place?</p>
+          <div className="demo-row"><span>Batch</span><b>30 parents</b></div>
+          <div className="demo-row"><span>Sends in your name</span><b>Only after approval</b></div>
+        </div>
+        {approved
+          ? <p className="demo-stamp" role="status">Approved. Batch released.</p>
+          : <button type="button" className="button button-dark demo-approve" onClick={() => setApproved(true)}>Approve this batch</button>}
+      </article>
+      <article className="demo-card demo-card-proof scroll-reveal">
+        <div className="demo-card-top"><span className="stage-number">03</span><em>{approved ? 'Proof live' : 'Locked'}</em></div>
+        <h3>Receive the proof.</h3>
+        <div className="demo-inner">
+          <div className="demo-row"><span>Messages sent</span><b>{approved ? '30, with dates' : 'Pending'}</b></div>
+          <div className="demo-row"><span>Replies received</span><b>{approved ? '11' : 'Pending'}</b></div>
+          <div className="demo-row"><span>Tours booked</span><b>{approved ? '5' : 'Pending'}</b></div>
+        </div>
+        {approved && <button type="button" className="demo-reset" onClick={() => setApproved(false)}>Run it again</button>}
+      </article>
+    </div>
+  </section>
+}
+
+function CatalogPage({ offers, bundle, onNavigate }: { offers: Offer[]; bundle: typeof BUNDLE; onNavigate: (hash: string) => void }) {
+  return <main className="catalog-page">
+    <section className="catalog-hero">
+      <div className="hero-orb hero-orb-a" aria-hidden="true" />
+      <div className="hero-grid" aria-hidden="true" />
+      <div className="catalog-hero-copy">
+        <h1><span className="hero-line"><span>The outcomes.</span></span></h1>
+        <p className="outcome-lede">Every pilot is a bounded piece of work with a fixed price, your approval on every batch, and proof you can inspect. Deposit to start, balance on proof.</p>
+      </div>
+    </section>
     <section className="outcome-catalog" id="outcomes"><div className="outcome-section-head scroll-reveal"><div><h2>Pick the problem<br /><em>to remove.</em></h2></div><p>Each pilot is a bounded piece of work with a fixed price, your approval on every batch, and proof you can inspect.</p></div><div className="outcome-grid">{offers.map((offer, index) => <a className={`outcome-card ${index === 0 ? 'priority' : ''}`} href={`#/outcome/${offer.slug}`} onClick={() => onNavigate(`#/outcome/${offer.slug}`)} key={offer.slug}><span className="outcome-card-index">0{offer.rank}</span><h3>{offer.name.replace(' Pilot', '')}</h3><p className="outcome-card-result">{offer.outcome}</p><p className="outcome-card-pain"><span>What it is costing</span>{offer.pain}</p><div className="outcome-card-meta"><span>{offer.scope}</span><strong>{offer.pilotDisplay}</strong></div><span className="outcome-card-cta">View this pilot</span></a>)}<a className="outcome-card bundle" href="#/start/school-bundle" onClick={() => onNavigate('#/start/school-bundle')}><span className="outcome-card-index">FOR SCHOOLS</span><h3>{bundle.name}</h3><p className="outcome-card-result">{bundle.outcome}</p><div className="outcome-card-meta"><span>{bundle.subNote}</span><strong>{bundle.pilotDisplay}</strong></div><span className="outcome-card-cta">View school bundle</span></a></div></section>
     <section className="outcome-how" id="how">
       <div className="outcome-how-head scroll-reveal">
@@ -219,12 +299,11 @@ function HomePage({ offers, bundle, onNavigate, proof }: { offers: Offer[]; bund
       </div>
     </section>
     <section className="outcome-guardrail"><div className="guardrail-giant" aria-hidden="true">PROOF</div><div className="scroll-reveal"><h2>No guarantees.<br /><em>Just visible work.</em></h2></div><p>No enrolment, collection, recovery, close, or sale is guaranteed. What is guaranteed is a properly worked list, your approval on every batch, and proof you can check. Lists must be ones you lawfully hold.</p></section>
-    {proof}
   </main>
 }
 
 function DetailPage({ offer, bundle, currencyNote, onNavigate }: { offer: Offer; bundle: typeof BUNDLE; currencyNote: string; onNavigate: (hash: string) => void }) {
-  return <main className="outcome-page"><div className="outcome-page-inner"><a className="outcome-back" href="#/#outcomes" onClick={() => onNavigate('#/#outcomes')}>All outcomes</a><div className="outcome-detail-head"><h1>{offer.name.replace(' Pilot', '')}.<br /><em>{offer.outcome}</em></h1><p>{offer.scope} · For {offer.buyer.toLowerCase()}.</p></div><div className="outcome-detail-grid"><div className="outcome-detail-copy"><DetailBlock title="The friction"><p>{offer.pain}</p></DetailBlock><DetailBlock title="What we do"><ul>{offer.included.map((item) => <li key={item}>{item}</li>)}</ul></DetailBlock><DetailBlock title="What we never do"><ul className="negative">{offer.notIncluded.map((item) => <li key={item}>{item}</li>)}</ul></DetailBlock><DetailBlock title="The proof pack"><ul>{offer.proof.map((item) => <li key={item}>{item}</li>)}</ul></DetailBlock><DetailBlock title="What you supply"><p>{offer.youSupply}</p></DetailBlock>{offer.bundle && <DetailBlock title="School bundle"><p>Admissions plus fee collection together are {bundle.pilotDisplay}, with a {bundle.depositDisplay} deposit, then {bundle.subDisplay} {bundle.subNote}.</p></DetailBlock>}</div><aside className="outcome-buybox"><span className="buybox-label">Pilot price</span><strong>{offer.pilotDisplay}</strong><div><span>Deposit to start</span><b>{offer.depositDisplay}</b></div><div><span>Balance</span><b>On proof pack delivery</b></div><div><span>After the pilot</span><b>{offer.subDisplay}</b></div><a className="button button-dark" href={`#/start/${offer.slug}`} onClick={() => onNavigate(`#/start/${offer.slug}`)}>Start this pilot</a><p>{currencyNote} You approve every batch before anything sends in your name.</p></aside></div></div></main>
+  return <main className="outcome-page"><div className="outcome-page-inner"><a className="outcome-back" href="#outcomes" onClick={() => onNavigate('#outcomes')}>All outcomes</a><div className="outcome-detail-head"><h1>{offer.name.replace(' Pilot', '')}.<br /><em>{offer.outcome}</em></h1><p>{offer.scope} · For {offer.buyer.toLowerCase()}.</p></div><div className="outcome-detail-grid"><div className="outcome-detail-copy"><DetailBlock title="The friction"><p>{offer.pain}</p></DetailBlock><DetailBlock title="What we do"><ul>{offer.included.map((item) => <li key={item}>{item}</li>)}</ul></DetailBlock><DetailBlock title="What we never do"><ul className="negative">{offer.notIncluded.map((item) => <li key={item}>{item}</li>)}</ul></DetailBlock><DetailBlock title="The proof pack"><ul>{offer.proof.map((item) => <li key={item}>{item}</li>)}</ul></DetailBlock><DetailBlock title="What you supply"><p>{offer.youSupply}</p></DetailBlock>{offer.bundle && <DetailBlock title="School bundle"><p>Admissions plus fee collection together are {bundle.pilotDisplay}, with a {bundle.depositDisplay} deposit, then {bundle.subDisplay} {bundle.subNote}.</p></DetailBlock>}</div><aside className="outcome-buybox"><span className="buybox-label">Pilot price</span><strong>{offer.pilotDisplay}</strong><div><span>Deposit to start</span><b>{offer.depositDisplay}</b></div><div><span>Balance</span><b>On proof pack delivery</b></div><div><span>After the pilot</span><b>{offer.subDisplay}</b></div><a className="button button-dark" href={`#/start/${offer.slug}`} onClick={() => onNavigate(`#/start/${offer.slug}`)}>Start this pilot</a><p>{currencyNote} You approve every batch before anything sends in your name.</p></aside></div></div></main>
 }
 
 function DetailBlock({ title, children }: { title: string; children: React.ReactNode }) { return <section className="detail-block"><h3 className="detail-title">{title}</h3>{children}</section> }
@@ -246,7 +325,7 @@ function StatusPage({ onNavigate }: { onNavigate: (hash: string) => void }) {
   useEffect(() => { void refresh() }, [])
   const decide = async (decision: string) => { const response = await fetch(api('/api/outcomes/approve'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, token, decision }) }); const data = await response.json(); if (!response.ok || !data.ok) { setError(data.error || 'Could not record your decision.'); return } setEntry(data.entry) }
   const resume = async () => { const response = await fetch(api('/api/outcomes/checkout/resume'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, token }) }); const data = await response.json(); if (data.checkout_url) window.location.assign(data.checkout_url); else setError(data.error || 'Checkout could not be opened.') }
-  return <main className="outcome-page"><div className="outcome-page-inner"><a className="outcome-back" href="#/" onClick={() => onNavigate('#/')}>Marketplace</a><div className="outcome-detail-head"><h1>Your pilot,<br /><em>in motion.</em></h1><p>Agent working, your approval, proof uploaded. This page is your dashboard.</p></div>{loading ? <div className="outcome-state">Loading your pilot…</div> : error ? <div className="outcome-state error" role="alert">{error}<button className="button button-dark" onClick={refresh}>Try again</button></div> : !entry ? <div className="outcome-state">No pilot found on this device yet.<button className="button button-dark" onClick={() => onNavigate('#/#outcomes')}>Choose an outcome</button></div> : <div className="status-layout"><section className="status-main"><div className="status-top"><span className="status-pill">{entry.statusLabel}</span><button className="outcome-refresh" onClick={refresh}>Refresh</button></div><h2>{entry.offerName}</h2><p>{entry.business} · pilot {entry.pilotDisplay} · deposit {entry.depositDisplay}</p><div className="status-track">{['In queue', 'Agent working', 'Your approval', 'Proof uploaded'].map((label, index) => <div className={index <= (entry.status === 'queued' ? 0 : entry.status === 'agent_working' || entry.status === 'needs_info' ? 1 : entry.status === 'awaiting_approval' || entry.status === 'rejected_by_user' ? 2 : 3) ? 'on' : ''} key={label}><b>0{index + 1}</b>{label}</div>)}</div>{(entry.status === 'awaiting_payment' || entry.status === 'payment_failed') && <div className="status-callout"><h3>Deposit not paid yet.</h3><p>Your pilot starts once the deposit is verified.</p><button className="button button-dark" onClick={resume}>Pay deposit now</button></div>}{entry.preparedBatch && <div className="status-callout"><h3>Prepared for your approval: {entry.preparedBatch.title}</h3><p>{entry.preparedBatch.summary}</p>{entry.status === 'awaiting_approval' && <div className="status-actions"><button className="button button-dark" onClick={() => decide('approve')}>Approve this batch</button><button className="button button-quiet" onClick={() => decide('reject')}>Reject</button></div>}</div>}<h3 className="proof-heading">Proof</h3>{entry.proof?.length ? entry.proof.map((proof: any) => <article className="proof-row" key={`${proof.title}-${proof.uploadedAt}`}><b>{proof.title}</b><span>{new Date(proof.uploadedAt).toLocaleString()}</span><p>{proof.detail}</p>{proof.link && <a href={proof.link} target="_blank" rel="noreferrer">Open proof</a>}</article>) : <p className="outcome-state small">No proof uploaded yet. It lands here as work is done.</p>}</section></div>}</div></main>
+  return <main className="outcome-page"><div className="outcome-page-inner"><a className="outcome-back" href="#/" onClick={() => onNavigate('#/')}>Marketplace</a><div className="outcome-detail-head"><h1>Your pilot,<br /><em>in motion.</em></h1><p>Agent working, your approval, proof uploaded. This page is your dashboard.</p></div>{loading ? <div className="outcome-state">Loading your pilot…</div> : error ? <div className="outcome-state error" role="alert">{error}<button className="button button-dark" onClick={refresh}>Try again</button></div> : !entry ? <div className="outcome-state">No pilot found on this device yet.<button className="button button-dark" onClick={() => onNavigate('#outcomes')}>Choose an outcome</button></div> : <div className="status-layout"><section className="status-main"><div className="status-top"><span className="status-pill">{entry.statusLabel}</span><button className="outcome-refresh" onClick={refresh}>Refresh</button></div><h2>{entry.offerName}</h2><p>{entry.business} · pilot {entry.pilotDisplay} · deposit {entry.depositDisplay}</p><div className="status-track">{['In queue', 'Agent working', 'Your approval', 'Proof uploaded'].map((label, index) => <div className={index <= (entry.status === 'queued' ? 0 : entry.status === 'agent_working' || entry.status === 'needs_info' ? 1 : entry.status === 'awaiting_approval' || entry.status === 'rejected_by_user' ? 2 : 3) ? 'on' : ''} key={label}><b>0{index + 1}</b>{label}</div>)}</div>{(entry.status === 'awaiting_payment' || entry.status === 'payment_failed') && <div className="status-callout"><h3>Deposit not paid yet.</h3><p>Your pilot starts once the deposit is verified.</p><button className="button button-dark" onClick={resume}>Pay deposit now</button></div>}{entry.preparedBatch && <div className="status-callout"><h3>Prepared for your approval: {entry.preparedBatch.title}</h3><p>{entry.preparedBatch.summary}</p>{entry.status === 'awaiting_approval' && <div className="status-actions"><button className="button button-dark" onClick={() => decide('approve')}>Approve this batch</button><button className="button button-quiet" onClick={() => decide('reject')}>Reject</button></div>}</div>}<h3 className="proof-heading">Proof</h3>{entry.proof?.length ? entry.proof.map((proof: any) => <article className="proof-row" key={`${proof.title}-${proof.uploadedAt}`}><b>{proof.title}</b><span>{new Date(proof.uploadedAt).toLocaleString()}</span><p>{proof.detail}</p>{proof.link && <a href={proof.link} target="_blank" rel="noreferrer">Open proof</a>}</article>) : <p className="outcome-state small">No proof uploaded yet. It lands here as work is done.</p>}</section></div>}</div></main>
 }
 
 function OperatorPage() {

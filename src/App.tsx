@@ -108,10 +108,10 @@ function App() {
   if (path === '/privacy' || path === '/terms') return <LegalPage type={path.slice(1) as 'privacy' | 'terms'} />
   if (path === '/contact') return <ContactPage />
   if (path === '/work/itradex') return <ItradeXPage />
-  /* Outcomes-first: the marketplace is the homepage. /outcomes keeps working
-     as the same surface without the proof sections. */
+  /* Landing does the landing job: story, demo, CTA. The catalog of
+     outcomes being sold lives on /outcomes/ (Victor, 27 Dec). */
   if (path === '/outcomes' || path === '/outcomes/') return <OutcomesPage />
-  return <OutcomesPage proof={<ProofSections />} />
+  return <OutcomesPage mode="landing" proof={<ProofSections />} />
 }
 
 function RouteShell({ children }: { children: ReactNode }) {
