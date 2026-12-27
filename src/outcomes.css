@@ -461,3 +461,25 @@ h1,h2,h3,.brand,.outcome-card h3,.work-name{font-family:var(--display);letter-sp
 .outcome-card-alt{max-width:480px!important;margin:16px 0 0!important;padding-top:16px;border-top:1px solid rgba(23,25,23,.22);color:#3d4038!important;font-size:14px!important;line-height:1.42!important}
 .outcome-card-alt span{display:block;margin-bottom:7px;color:#556f3b;font:9px var(--mono);letter-spacing:.1em;text-transform:uppercase}
 @media(max-width:620px){.outcome-card-alt{font-size:13px!important}}
+
+/* Work loop card redesign (Victor, 27 Dec 2026): exact content, pixel grid.
+   8pt spacing, one left edge, rail through the numbers, status pills. */
+.hero-console{padding:32px;border-radius:32px;background:linear-gradient(160deg,rgba(247,244,237,.14),rgba(247,244,237,.04));border:1px solid rgba(247,244,237,.22);box-shadow:0 48px 110px rgba(0,0,0,.42),inset 0 1px 0 rgba(247,244,237,.24)}
+.console-head{display:flex;align-items:center;justify-content:space-between;font:600 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:#c9ccc0}
+.console-head span:last-child{padding:7px 12px;border:1px solid rgba(217,255,88,.45);border-radius:999px;color:var(--acid);letter-spacing:.12em}
+.console-title{margin:36px 0 32px;font-size:54px;line-height:1;letter-spacing:-.04em}
+.console-title em{font-style:normal;color:var(--acid)}
+.console-rows{position:relative;display:grid;gap:10px}
+.console-rows::before{content:"";position:absolute;left:42px;top:34px;bottom:34px;width:1px;background:linear-gradient(180deg,rgba(247,244,237,.28),rgba(217,255,88,.55),rgba(247,244,237,.28))}
+.console-row{position:relative;display:grid;grid-template-columns:44px 1fr auto;gap:16px;align-items:center;padding:18px 20px;border:1px solid rgba(247,244,237,.14);border-radius:20px;background:#20221e}
+.console-row b{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;border:1px solid rgba(247,244,237,.2);background:#1d1f1c;font:600 13px var(--mono);letter-spacing:.06em;color:#e8e6dc}
+.console-row strong{display:block;font-size:17px;font-weight:650;letter-spacing:-.01em;line-height:1.2}
+.console-row span{display:block;margin-top:4px;font-size:13.5px;line-height:1.4;color:#aeb1a5}
+.console-row em{font-style:normal;font:600 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;padding:8px 12px;border-radius:999px;border:1px solid rgba(247,244,237,.22);color:#c9ccc0;white-space:nowrap}
+.console-row.active{border-color:rgba(217,255,88,.5);background:linear-gradient(120deg,rgba(217,255,88,.14),rgba(217,255,88,.05)),#22251d}
+.console-row.active b{background:var(--acid);border-color:var(--acid);color:#171917}
+.console-row.active em{background:var(--acid);border-color:var(--acid);color:#171917}
+.console-foot{display:flex;align-items:center;justify-content:space-between;margin-top:24px;padding-top:20px;border-top:1px solid rgba(247,244,237,.14);font:600 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:#aeb1a5}
+.console-agent{display:inline-flex;align-items:center;gap:10px;color:#e8e6dc}
+.console-agent::before{content:"";width:8px;height:8px;border-radius:2px;background:var(--acid)}
+@media(max-width:620px){.hero-console{padding:24px;border-radius:26px}.console-title{font-size:40px;margin:28px 0 24px}.console-row{grid-template-columns:40px 1fr;padding:16px}.console-row b{width:40px;height:40px}.console-row em{display:none}.console-rows::before{left:36px}}

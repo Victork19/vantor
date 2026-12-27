@@ -189,11 +189,11 @@ function LandingPage({ proof }: { proof?: React.ReactNode }) {
         <div className="console-head"><span>Work loop</span><span>Approval gated</span></div>
         <div className="console-title">The list becomes<br /><em>movement.</em></div>
         <div className="console-rows">
-          <div className="console-row"><b>01</b><div><strong>List received</strong><span>Enquiries, debtors, parcels, documents</span></div><em>Queued</em></div>
+          <div className="console-row"><b>01</b><div><strong>List received</strong><span>The list you already hold</span></div><em>Queued</em></div>
           <div className="console-row active"><b>02</b><div><strong>Batch prepared</strong><span>Nothing sends in your name yet</span></div><em>Approve</em></div>
           <div className="console-row"><b>03</b><div><strong>Proof uploaded</strong><span>Sent, replied, booked, matched</span></div><em>Inspect</em></div>
         </div>
-        <div className="console-foot"><span>Agent working</span><span>Proof next</span></div>
+        <div className="console-foot"><span className="console-agent">Agent working</span><span>Proof</span></div>
       </aside>
     </section>
     <div className="outcome-ticker" aria-hidden="true"><div><span>Admissions</span><span>Fee collection</span><span>Delivery recovery</span><span>Document chase</span><span>Dead list revival</span><span>Admissions</span><span>Fee collection</span><span>Delivery recovery</span><span>Document chase</span><span>Dead list revival</span></div></div>
