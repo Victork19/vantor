@@ -623,6 +623,30 @@ async function claimOrder(env, id, identity) {
   return { httpStatus: 200, payload: { ok: true, claimed: true, alreadyClaimed, assignment: assignmentOf(fresh), entry: await shapedEntry(env, fresh) } };
 }
 
+
+// Auto-dispatch: a queued order is assigned immediately, no human click.
+// Connected agents first (seen in 30 minutes), fewest open claims wins;
+// otherwise the top agent owns it until a worker claims via claim_next.
+async function autoAssign(env, orderId) {
+  try {
+    if (!env.DB || !(await hasClaimColumns(env))) return null;
+    const cutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    const rows = await env.DB.prepare(`SELECT c.agent_id, c.name, c.role,
+        (SELECT last_seen_at FROM mcp_agents m WHERE m.id = c.agent_id) AS last_seen,
+        (SELECT COUNT(*) FROM outcome_orders o WHERE o.assigned_agent_id = c.agent_id AND o.status IN ('queued','agent_working','awaiting_approval','approved','in_delivery')) AS open_count
+      FROM agent_credentials c WHERE c.revoked_at IS NULL`).all().catch(() => ({ results: [] }));
+    const agents = rows.results || [];
+    if (!agents.length) return null;
+    const connected = agents.filter((a) => a.last_seen && a.last_seen >= cutoff);
+    const pool = connected.length ? connected : agents.filter((a) => a.role === 'top');
+    const pick = (pool.length ? pool : agents).sort((a, b) => a.open_count - b.open_count)[0];
+    const now = new Date().toISOString();
+    await env.DB.prepare(`UPDATE outcome_orders SET assigned_agent_id = ?, assigned_agent_name = ?, claimed_at = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND (assigned_agent_id IS NULL OR assigned_agent_id = '')`).bind(pick.agent_id, pick.name, now, orderId).run();
+    return pick.agent_id;
+  } catch { return null; }
+}
+
 // Claim the oldest unclaimed paid order with work to do now. Losing a
 // race for the candidate retries with the next one instead of failing.
 async function claimNext(env, args, identity) {
@@ -635,9 +659,9 @@ async function claimNext(env, args, identity) {
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const candidate = await env.DB.prepare(`SELECT id FROM outcome_orders
         WHERE payment_status IN ('Successful','Free')
-          AND (assigned_agent_id IS NULL OR assigned_agent_id = '')
+          AND (assigned_agent_id IS NULL OR assigned_agent_id = '' OR assigned_agent_id = ?)
           AND status IN (${placeholders})
-        ORDER BY created_at ASC, id ASC LIMIT 1`).bind(...statuses).first();
+        ORDER BY created_at ASC, id ASC LIMIT 1`).bind(identity.id, ...statuses).first();
     if (!candidate) {
       return { httpStatus: 200, payload: { ok: true, claimed: false, assignment: null, entry: null, message: "No unclaimed orders are waiting." } };
     }
@@ -816,6 +840,7 @@ export async function outcomesPaymentEvent(env, body, event) {
     }
     await env.DB.prepare("UPDATE outcome_orders SET payment_status = 'Successful', status = 'queued', paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND payment_status != 'Successful'")
       .bind(order.id).run();
+    await autoAssign(env, order.id);
     try {
       await env.DB.prepare("UPDATE promo_redemptions SET status = 'redeemed', redeemed_at = CURRENT_TIMESTAMP WHERE order_id = ? AND status = 'reserved'")
         .bind(order.id).run();
@@ -1534,6 +1559,7 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
             p.country, p.currency, priced.pilotDisplay, depositDisplay,
             depositMinor, checkoutCurrency, isFree ? "queued" : "awaiting_payment", isFree ? "Free" : "Unpaid", await sha256Hex(statusToken)).run();
       }
+      if (isFree) await autoAssign(env, id);
       const order = await getOrder(env, id);
       const checkout = isFree ? { checkout_url: null } : await createCheckout(env, order, origin, statusToken);
       if (!checkout.checkout_url && evaluated.code) await releasePromo(env, id);
