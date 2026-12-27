@@ -16,6 +16,13 @@
 // until 0008 adds the presence columns, so deploying the Worker before
 // the migration degrades presence detail instead of breaking work or
 // making the migration fail on duplicate columns.
+// Multi-agent claiming (migration 0009): claim_next / claim_order set
+// assigned_agent_id/name/claimed_at on outcome_orders with a conditional
+// UPDATE so two agents can never claim the same order; while claimed,
+// only that agent may prepare_batch or upload_proof. release_order
+// frees it. The claim columns are detected with PRAGMA and never ALTERed
+// in lazily, so a Worker deployed before 0009 keeps queue, prepare and
+// proof working unclaimed and claiming answers a clear 503 instead.
 // Prices approved by Victor 27 Dec 2026. NGN is the approved home price;
 // other countries see an indicative conversion and checkout charges the
 // USD anchor deposit. Balance is due on proof pack delivery.
@@ -272,9 +279,9 @@ async function heartbeat(env, identity, method, current = {}) {
         user_agent = COALESCE(excluded.user_agent, mcp_agents.user_agent),
         client_info = COALESCE(excluded.client_info, mcp_agents.client_info),
         last_method = excluded.last_method,
-        current_order_id = COALESCE(excluded.current_order_id, mcp_agents.current_order_id),
-        current_batch_title = COALESCE(excluded.current_batch_title, mcp_agents.current_batch_title),
-        current_batch_status = COALESCE(excluded.current_batch_status, mcp_agents.current_batch_status),
+        current_order_id = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(excluded.current_order_id, mcp_agents.current_order_id) END,
+        current_batch_title = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(excluded.current_batch_title, mcp_agents.current_batch_title) END,
+        current_batch_status = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(excluded.current_batch_status, mcp_agents.current_batch_status) END,
         batches_prepared = mcp_agents.batches_prepared + excluded.batches_prepared,
         proofs_uploaded = mcp_agents.proofs_uploaded + excluded.proofs_uploaded,
         calls = mcp_agents.calls + 1,
@@ -282,9 +289,39 @@ async function heartbeat(env, identity, method, current = {}) {
       .bind(identity.id, identity.name, identity.version || null, method || "", identity.userAgent,
         identity.clientInfo, method || "", current.orderId || null, current.batchTitle || null,
         current.batchStatus || null, current.countBatch ? 1 : 0, current.countProof ? 1 : 0,
-        now, now, now).run();
+        now, now, now,
+        // Placeholders in the ON CONFLICT clause bind after the VALUES list.
+        current.clearOrder ? 1 : 0, current.clearOrder ? 1 : 0, current.clearOrder ? 1 : 0).run();
   } catch { /* presence must never break the work itself */ }
 }
+
+// ---- Multi-agent work claiming (migration 0009) ----
+// Statuses claim_next hands out: paid orders with work an agent can do
+// now. awaiting_approval and needs_info wait on the buyer, so they are
+// claimable explicitly with claim_order but never handed out as "next".
+const CLAIM_NEXT_STATUSES = ["queued", "agent_working", "approved", "in_delivery", "rejected_by_user", "proof_ready"];
+// Cache only the positive per database binding: a negative answer is
+// re-checked so migration 0009 landing under a running isolate is seen,
+// and a fresh binding (tests, new isolate) is always checked honestly.
+const claimColumnsReady = new WeakSet();
+async function hasClaimColumns(env) {
+  if (!env.DB) return false;
+  if (claimColumnsReady.has(env.DB)) return true;
+  try {
+    const info = await env.DB.prepare("PRAGMA table_info(outcome_orders)").all();
+    const existing = new Set((info.results || []).map((col) => col.name));
+    const ready = ["assigned_agent_id", "assigned_agent_name", "claimed_at"].every((col) => existing.has(col));
+    if (ready) claimColumnsReady.add(env.DB);
+    return ready;
+  } catch { return false; }
+}
+const assignmentOf = (row) => (row && row.assigned_agent_id
+  ? { agentId: row.assigned_agent_id, agentName: row.assigned_agent_name || row.assigned_agent_id, claimedAt: row.claimed_at || null }
+  : null);
+const claimUnavailable = () => ({
+  httpStatus: 503,
+  payload: { ok: false, httpStatus: 503, error: "Work claiming is not available until migration 0009 runs. Queue, prepare_batch and upload_proof still work unclaimed." },
+});
 
 const CONNECTED_WINDOW_MS = 5 * 60 * 1000;
 const IDLE_WINDOW_MS = 30 * 60 * 1000;
@@ -316,6 +353,8 @@ function shapeAgent(row, now = Date.now()) {
     batchesPrepared: Number(row.batches_prepared || 0),
     proofsUploaded: Number(row.proofs_uploaded || 0),
     calls: Number(row.calls || 0),
+    // Filled in by agentsPresence from outcome_orders assignment (0009).
+    claimedOrderIds: [], claimedCount: 0,
   };
 }
 async function agentsPresence(env) {
@@ -324,6 +363,21 @@ async function agentsPresence(env) {
   const rows = await env.DB.prepare("SELECT * FROM mcp_agents ORDER BY last_seen_at DESC LIMIT 100").all();
   const now = Date.now();
   const agents = (rows.results || []).map((row) => shapeAgent(row, now));
+  if (await hasClaimColumns(env)) {
+    try {
+      const claimed = await env.DB.prepare(`SELECT id, assigned_agent_id FROM outcome_orders
+        WHERE assigned_agent_id IS NOT NULL AND assigned_agent_id != '' ORDER BY claimed_at ASC, id ASC`).all();
+      const byAgent = new Map();
+      for (const row of claimed.results || []) {
+        if (!byAgent.has(row.assigned_agent_id)) byAgent.set(row.assigned_agent_id, []);
+        byAgent.get(row.assigned_agent_id).push(row.id);
+      }
+      for (const agent of agents) {
+        agent.claimedOrderIds = byAgent.get(agent.id) || [];
+        agent.claimedCount = agent.claimedOrderIds.length;
+      }
+    } catch { /* presence still answers without claim detail */ }
+  }
   return { connected: agents.filter((a) => a.connected).length, total: agents.length, windowMinutes: 5, agents };
 }
 async function batchesFor(env, orderId) {
@@ -362,9 +416,97 @@ function shapeOrder(row, proof, full, batches) {
     batches: batches || [], batchCount: (batches || []).length,
     currentBatch: (batches || []).length ? batches[batches.length - 1] : null,
   };
-  if (full) out.details = row.details;
-  else out.detailsPreview = String(row.details || "").slice(0, 240);
+  if (full) {
+    out.details = row.details;
+    // Queue/operator entries expose who holds the work. Buyer-facing
+    // shapes (full=false) never carry internal agent assignment.
+    const assignment = assignmentOf(row);
+    out.assignment = assignment;
+    out.assignedAgentId = assignment ? assignment.agentId : null;
+    out.assignedAgentName = assignment ? assignment.agentName : null;
+    out.claimedAt = assignment ? assignment.claimedAt : null;
+  } else out.detailsPreview = String(row.details || "").slice(0, 240);
   return out;
+}
+
+async function shapedEntry(env, row) {
+  return shapeOrder(row, await proofFor(env, row.id), true, await batchesFor(env, row.id));
+}
+
+// Claim one order. The conditional UPDATE is the authority: it only
+// lands while the order is unclaimed (or already this agent's, making
+// re-claim idempotent) and the deposit is verified, so two agents
+// racing the same order produce exactly one winner and one 409.
+async function claimOrder(env, id, identity) {
+  if (!(await hasClaimColumns(env))) return claimUnavailable();
+  const row = await getOrder(env, id);
+  if (!row) return { httpStatus: 404, payload: { ok: false, httpStatus: 404, error: "Order not found." } };
+  const alreadyClaimed = row.assigned_agent_id === identity.id;
+  const now = new Date().toISOString();
+  const updated = await env.DB.prepare(`UPDATE outcome_orders
+      SET assigned_agent_id = ?, assigned_agent_name = ?,
+          claimed_at = CASE WHEN assigned_agent_id = ? THEN claimed_at ELSE ? END,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND payment_status = 'Successful'
+        AND (assigned_agent_id IS NULL OR assigned_agent_id = '' OR assigned_agent_id = ?)`)
+    .bind(identity.id, identity.name, identity.id, now, id, identity.id).run();
+  const fresh = await getOrder(env, id);
+  if (!updated?.meta?.changes) {
+    if (fresh.payment_status !== "Successful") {
+      return { httpStatus: 409, payload: { ok: false, httpStatus: 409, error: "Deposit is not verified yet. Only paid orders can be claimed.", assignment: assignmentOf(fresh), entry: await shapedEntry(env, fresh) } };
+    }
+    const holder = assignmentOf(fresh);
+    return { httpStatus: 409, payload: { ok: false, httpStatus: 409, error: `Order is already claimed by ${holder.agentName} (${holder.agentId}). Claim another order or wait for release.`, assignment: holder, entry: await shapedEntry(env, fresh) } };
+  }
+  return { httpStatus: 200, payload: { ok: true, claimed: true, alreadyClaimed, assignment: assignmentOf(fresh), entry: await shapedEntry(env, fresh) } };
+}
+
+// Claim the oldest unclaimed paid order with work to do now. Losing a
+// race for the candidate retries with the next one instead of failing.
+async function claimNext(env, args, identity) {
+  if (!(await hasClaimColumns(env))) return claimUnavailable();
+  if (args.status && !CLAIM_NEXT_STATUSES.includes(args.status)) {
+    return { httpStatus: 400, payload: { ok: false, httpStatus: 400, error: "claim_next status must be one of: " + CLAIM_NEXT_STATUSES.join(", ") } };
+  }
+  const statuses = args.status ? [args.status] : CLAIM_NEXT_STATUSES;
+  const placeholders = statuses.map(() => "?").join(", ");
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const candidate = await env.DB.prepare(`SELECT id FROM outcome_orders
+        WHERE payment_status = 'Successful'
+          AND (assigned_agent_id IS NULL OR assigned_agent_id = '')
+          AND status IN (${placeholders})
+        ORDER BY created_at ASC, id ASC LIMIT 1`).bind(...statuses).first();
+    if (!candidate) {
+      return { httpStatus: 200, payload: { ok: true, claimed: false, assignment: null, entry: null, message: "No unclaimed paid orders are waiting." } };
+    }
+    const result = await claimOrder(env, candidate.id, identity);
+    if (result.httpStatus !== 409) return result;
+  }
+  return { httpStatus: 409, payload: { ok: false, httpStatus: 409, error: "Claim contention: every candidate was taken first. Call claim_next again." } };
+}
+
+// Release an order back to the pool. Only the claiming agent can
+// release; releasing an unclaimed order is an idempotent no-op.
+async function releaseOrder(env, id, identity) {
+  if (!(await hasClaimColumns(env))) return claimUnavailable();
+  const row = await getOrder(env, id);
+  if (!row) return { httpStatus: 404, payload: { ok: false, httpStatus: 404, error: "Order not found." } };
+  if (!row.assigned_agent_id) {
+    return { httpStatus: 200, payload: { ok: true, released: false, alreadyUnclaimed: true, assignment: null, entry: await shapedEntry(env, row) } };
+  }
+  if (row.assigned_agent_id !== identity.id) {
+    const holder = assignmentOf(row);
+    return { httpStatus: 409, payload: { ok: false, httpStatus: 409, error: `Order is claimed by ${holder.agentName} (${holder.agentId}). Only the claiming agent can release it.`, assignment: holder, entry: await shapedEntry(env, row) } };
+  }
+  const updated = await env.DB.prepare(`UPDATE outcome_orders
+      SET assigned_agent_id = NULL, assigned_agent_name = NULL, claimed_at = NULL,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND assigned_agent_id = ?`).bind(id, identity.id).run();
+  const fresh = await getOrder(env, id);
+  if (!updated?.meta?.changes) {
+    return { httpStatus: 409, payload: { ok: false, httpStatus: 409, error: "Release lost a race; the assignment changed first.", assignment: assignmentOf(fresh), entry: await shapedEntry(env, fresh) } };
+  }
+  return { httpStatus: 200, payload: { ok: true, released: true, assignment: null, entry: await shapedEntry(env, fresh) } };
 }
 
 // Direct Bachs checkout for the deposit. Same provider contract the desk
@@ -423,6 +565,17 @@ export async function outcomesPaymentEvent(env, body, event) {
 async function applyOperatorUpdate(env, id, update, identity = null) {
   const row = await getOrder(env, id);
   if (!row) return { httpStatus: 404, payload: { ok: false, error: "Order not found." } };
+  // Multi-agent claiming: while an order is claimed, only the claiming
+  // agent may prepare a batch or upload proof for it. Unclaimed orders
+  // stay open to any agent (pre-0009 rows have no assignment at all).
+  // identity is always set on MCP calls; a null identity is the human
+  // operator dashboard, which keeps its override.
+  const workAction = (update.preparedBatch && typeof update.preparedBatch === "object")
+    || (update.proof && typeof update.proof === "object");
+  if (workAction && row.assigned_agent_id && identity && identity.id !== row.assigned_agent_id) {
+    const holder = assignmentOf(row);
+    return { httpStatus: 409, payload: { ok: false, httpStatus: 409, error: `Order is claimed by ${holder.agentName} (${holder.agentId}). Only the claiming agent can prepare batches or upload proof; pass the same agent_id used to claim, or have the holder release_order first.`, assignment: holder } };
+  }
   let next = update.status;
   if (update.preparedBatch && typeof update.preparedBatch === "object") {
     if (next && next !== "awaiting_approval") return { httpStatus: 400, payload: { ok: false, error: "A prepared batch must move the order to awaiting_approval." } };
@@ -500,13 +653,16 @@ async function applyOperatorUpdate(env, id, update, identity = null) {
 // ---- MCP (remote HTTP JSON-RPC) ----
 const MCP_TOOLS = [
   { name: "list_outcomes", description: "List the five outcome pilots with approved prices.", inputSchema: { type: "object", properties: {} } },
-  { name: "queue_list", description: "List outcome orders, optionally filtered by status. Full buyer details for the operator. Token hashes never returned.", inputSchema: { type: "object", properties: { status: { type: "string", enum: STATUSES }, limit: { type: "number" } } } },
-  { name: "queue_get", description: "Get one outcome order by id, with proof.", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
-  { name: "prepare_batch", description: "Prepare the next work batch for buyer approval. Sets awaiting_approval and records batch history with a sequence number. Blocked before deposit is verified and while the current batch is open (awaiting approval, approved or in delivery); batches never overlap.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, summary: { type: "string" }, count: { type: "number" } }, required: ["id", "title", "summary"] } },
-  { name: "upload_proof", description: "Upload proof to the buyer dashboard. Approval gate blocks this before buyer approval.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, detail: { type: "string" }, link: { type: "string" }, status: { type: "string", enum: ["in_delivery", "proof_ready"] } }, required: ["id", "title", "detail"] } },
-  { name: "set_status", description: "Move an order to agent_working or needs_info, with a note the buyer can see.", inputSchema: { type: "object", properties: { id: { type: "string" }, status: { type: "string", enum: ["agent_working", "needs_info"] }, note: { type: "string" } }, required: ["id", "status"] } },
+  { name: "queue_list", description: "List outcome orders, optionally filtered by status, each with its assignment (claiming agent or null). Full buyer details for the operator. Token hashes never returned.", inputSchema: { type: "object", properties: { status: { type: "string", enum: STATUSES }, limit: { type: "number" } } } },
+  { name: "queue_get", description: "Get one outcome order by id, with proof and assignment (which agent claimed it, if any).", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "claim_next", description: "Claim the oldest unclaimed paid order with work to do now, so no other agent works it. Returns claimed:false with entry:null when the pool is empty. Pass a stable agent_id on every call; only the claiming agent may then prepare_batch or upload_proof for the order.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" }, status: { type: "string", enum: CLAIM_NEXT_STATUSES } } } },
+  { name: "claim_order", description: "Claim one specific paid order by id. Idempotent for the agent already holding it; 409 with the current assignment when another agent holds it.", inputSchema: { type: "object", properties: { id: { type: "string" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id"] } },
+  { name: "release_order", description: "Release a claimed order back to the unclaimed pool. Only the claiming agent can release; releasing an unclaimed order is a no-op.", inputSchema: { type: "object", properties: { id: { type: "string" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id"] } },
+  { name: "prepare_batch", description: "Prepare the next work batch for buyer approval. Sets awaiting_approval and records batch history with a sequence number. Blocked before deposit is verified, while the current batch is open (awaiting approval, approved or in delivery), and while another agent holds the claim; batches never overlap. Pass the same agent_id used to claim.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, summary: { type: "string" }, count: { type: "number" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id", "title", "summary"] } },
+  { name: "upload_proof", description: "Upload proof to the buyer dashboard. Approval gate blocks this before buyer approval, and while another agent holds the claim. Pass the same agent_id used to claim.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, detail: { type: "string" }, link: { type: "string" }, status: { type: "string", enum: ["in_delivery", "proof_ready"] }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id", "title", "detail"] } },
+  { name: "set_status", description: "Move an order to agent_working or needs_info, with a note the buyer can see.", inputSchema: { type: "object", properties: { id: { type: "string" }, status: { type: "string", enum: ["agent_working", "needs_info"] }, note: { type: "string" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id", "status"] } },
   { name: "agent_heartbeat", description: "Presence heartbeat. Call every few minutes while working so the operator desk shows you connected, with your current order and batch. Connected means seen in the last 5 minutes, idle to 30, then offline. Pass the same agent_id on every call for a durable named presence.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" }, current_order_id: { type: "string" }, current_batch_title: { type: "string" }, current_batch_status: { type: "string" } } } },
-  { name: "agents_list", description: "List MCP agents seen by this Worker: connected count, presence (connected/idle/offline), last seen, current order and batch per agent.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" } } } },
+  { name: "agents_list", description: "List MCP agents seen by this Worker: connected count, presence (connected/idle/offline), last seen, current order, batch and claimed order ids per agent.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" } } } },
 ];
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 const mcpResult = (payload, isError = false) => ({ content: [{ type: "text", text: JSON.stringify(payload) }], structuredContent: payload, isError });
@@ -545,20 +701,29 @@ async function mcpCallTool(env, name, args, identity) {
     if (!row) return mcpResult({ ok: false, error: "Order not found." }, true);
     return mcpResult({ ok: true, entry: shapeOrder(row, await proofFor(env, row.id), true, await batchesFor(env, row.id)) });
   }
+  if (name === "claim_next" || name === "claim_order" || name === "release_order") {
+    const r = name === "claim_next" ? await claimNext(env, args, identity)
+      : name === "claim_order" ? await claimOrder(env, args.id, identity)
+        : await releaseOrder(env, args.id, identity);
+    await heartbeat(env, identity, `tools/call:${name}`, name === "release_order" && r.httpStatus === 200
+      ? { clearOrder: true }
+      : { orderId: r.payload.entry?.id || null, batchStatus: r.payload.entry?.status || null });
+    return mcpResult({ ...r.payload, httpStatus: r.httpStatus }, r.httpStatus !== 200);
+  }
   if (name === "prepare_batch") {
     const r = await applyOperatorUpdate(env, args.id, { status: "awaiting_approval", preparedBatch: { title: args.title, summary: args.summary, count: args.count } }, identity);
     await heartbeat(env, identity, "tools/call:prepare_batch", { orderId: args.id, batchTitle: args.title, batchStatus: "awaiting_approval", countBatch: r.httpStatus === 200 });
-    return mcpResult(r.payload, r.httpStatus !== 200);
+    return mcpResult({ ...r.payload, httpStatus: r.httpStatus }, r.httpStatus !== 200);
   }
   if (name === "upload_proof") {
     const r = await applyOperatorUpdate(env, args.id, { status: args.status || "proof_ready", proof: { title: args.title, detail: args.detail, link: args.link } }, identity);
     await heartbeat(env, identity, "tools/call:upload_proof", { orderId: args.id, batchTitle: args.title, batchStatus: args.status || "proof_ready", countProof: r.httpStatus === 200 });
-    return mcpResult(r.payload, r.httpStatus !== 200);
+    return mcpResult({ ...r.payload, httpStatus: r.httpStatus }, r.httpStatus !== 200);
   }
   if (name === "set_status") {
     const r = await applyOperatorUpdate(env, args.id, { status: args.status, note: args.note }, identity);
     await heartbeat(env, identity, "tools/call:set_status", { orderId: args.id, batchStatus: args.status });
-    return mcpResult(r.payload, r.httpStatus !== 200);
+    return mcpResult({ ...r.payload, httpStatus: r.httpStatus }, r.httpStatus !== 200);
   }
   return null;
 }

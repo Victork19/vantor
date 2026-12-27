@@ -65,10 +65,23 @@ for a durable named presence.
 
 ## MCP tools
 
-`list_outcomes`, `queue_list`, `queue_get`, `prepare_batch`, `upload_proof`,
-`set_status`, `agent_heartbeat`, `agents_list`. Connect the operator agent to `<VITE_API_BASE_URL>/mcp` on the existing desk Worker
+`list_outcomes`, `queue_list`, `queue_get`, `claim_next`, `claim_order`,
+`release_order`, `prepare_batch`, `upload_proof`, `set_status`,
+`agent_heartbeat`, `agents_list` (11 tools). Connect the operator agent to `<VITE_API_BASE_URL>/mcp` on the existing desk Worker
 with `Authorization: Bearer <OPERATOR_KEY>`. MCP runs the queue, batch
 preparation and proof. It never creates invoices or checkout sessions.
+
+Multi-agent claiming (`migrations/0009_outcome_order_claiming.sql`):
+`claim_next` atomically claims the oldest unclaimed paid order with work
+to do, `claim_order` claims a specific order (409 naming the holder when
+another agent has it, idempotent for the holder), and `release_order`
+returns it to the pool. While an order is claimed, only the claiming
+agent may `prepare_batch` or `upload_proof` for it, so agents must pass
+the same stable `agent_id` on every call. Queue entries expose
+`assignment` / `assignedAgentId` / `assignedAgentName` / `claimedAt`, and
+`agents_list` shows each agent's claimed order ids beside its presence.
+Deploying the Worker before 0009 is safe: claiming answers a clear 503
+and queue, prepare and proof keep working unclaimed.
 
 ## Secrets
 

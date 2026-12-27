@@ -305,9 +305,10 @@ test("approval gate and batch history: no overlap, buyer decides, proof closes, 
 
   const list = await mcp(env, "tools/list", {});
   const names = list.json.result.tools.map((tool) => tool.name);
-  for (const expected of ["list_outcomes", "queue_list", "queue_get", "prepare_batch", "upload_proof", "set_status", "agent_heartbeat", "agents_list"]) {
+  for (const expected of ["list_outcomes", "queue_list", "queue_get", "claim_next", "claim_order", "release_order", "prepare_batch", "upload_proof", "set_status", "agent_heartbeat", "agents_list"]) {
     assert.ok(names.includes(expected), `missing MCP tool ${expected}`);
   }
+  assert.ok(names.length >= 10, `expected 10+ MCP tools, got ${names.length}`);
 
   const prepare = (title) => mcp(env, "tools/call", {
     name: "prepare_batch",
@@ -422,4 +423,155 @@ test("presence expires: connected to idle to offline, legacy timestamps read as 
   assert.equal(legacyAgent.presence, "connected");
   assert.ok(legacyAgent.lastSeenAt.endsWith("Z"));
   assert.equal(res.json.connectedAgents, 1);
+});
+
+test("multi-agent claiming: claim_next splits work, conflicts 409, non-owner blocked, release frees", async () => {
+  const { env, db } = makeEnv();
+  const ids = ["vo_order0000000001", "vo_order0000000002", "vo_order0000000003"];
+  for (const [index, id] of ids.entries()) {
+    await seedOrder(db, {
+      id, email: `buyer${index + 1}@example.com`,
+      payment_reference: `vo_payref_claim_${index + 1}`, provider_reference: `chk_claim_${index + 1}`,
+    });
+  }
+  await seedOrder(db, {
+    id: "vo_order0000000009", status: "awaiting_payment", payment_status: "Pending",
+    payment_reference: "vo_payref_claim_9", provider_reference: "chk_claim_9",
+  });
+  const tool = (name, args) => mcp(env, "tools/call", { name, arguments: args });
+  const agentA = { agent_id: "agent-a", agent_name: "Agent A" };
+  const agentB = { agent_id: "agent-b", agent_name: "Agent B" };
+  const agentC = { agent_id: "agent-c", agent_name: "Agent C" };
+
+  // Two agents claim_next and land on different orders.
+  const claimA = await tool("claim_next", { ...agentA });
+  assert.equal(toolResult(claimA).ok, true);
+  assert.equal(toolResult(claimA).claimed, true);
+  assert.equal(toolResult(claimA).entry.id, ids[0]);
+  assert.deepEqual(
+    [toolResult(claimA).assignment.agentId, toolResult(claimA).assignment.agentName],
+    ["agent-a", "Agent A"],
+  );
+  assert.ok(toolResult(claimA).assignment.claimedAt);
+  const claimB = await tool("claim_next", { ...agentB });
+  assert.equal(toolResult(claimB).entry.id, ids[1]);
+  assert.notEqual(toolResult(claimA).entry.id, toolResult(claimB).entry.id);
+
+  // Same order, third agent: 409 naming the holder. Holder re-claim is idempotent.
+  const conflict = await tool("claim_order", { id: ids[0], ...agentC });
+  assert.equal(conflict.json.result.isError, true);
+  assert.equal(toolResult(conflict).httpStatus, 409);
+  assert.equal(toolResult(conflict).assignment.agentId, "agent-a");
+  const reclaim = await tool("claim_order", { id: ids[0], ...agentA });
+  assert.equal(toolResult(reclaim).ok, true);
+  assert.equal(toolResult(reclaim).alreadyClaimed, true);
+  assert.equal(toolResult(reclaim).assignment.claimedAt, toolResult(claimA).assignment.claimedAt);
+
+  // Unpaid orders cannot be claimed.
+  const unpaid = await tool("claim_order", { id: "vo_order0000000009", ...agentC });
+  assert.equal(toolResult(unpaid).httpStatus, 409);
+  assert.match(toolResult(unpaid).error, /Deposit is not verified/);
+
+  // Non-owner prepare_batch is blocked; the owner prepares fine.
+  const blockedPrepare = await tool("prepare_batch", {
+    id: ids[0], title: "Hijack batch", summary: "Not my order", ...agentB,
+  });
+  assert.equal(blockedPrepare.json.result.isError, true);
+  assert.equal(toolResult(blockedPrepare).httpStatus, 409);
+  assert.match(toolResult(blockedPrepare).error, /claimed by Agent A/);
+  const prepared = await tool("prepare_batch", {
+    id: ids[0], title: "Batch one", summary: "Owner batch", count: 5, ...agentA,
+  });
+  assert.equal(toolResult(prepared).ok, true);
+  assert.equal(toolResult(prepared).entry.assignedAgentId, "agent-a");
+
+  // Buyer approves, then non-owner upload_proof is blocked and owner proof lands.
+  const approved = await call(env, "/api/outcomes/approve", {
+    method: "POST", body: { id: ids[0], token: "buyer-token", decision: "approve" },
+  });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.json.entry.assignment, undefined, "buyer shape carries no assignment");
+  const blockedProof = await tool("upload_proof", {
+    id: ids[0], title: "Hijack proof", detail: "Not my order", ...agentB,
+  });
+  assert.equal(blockedProof.json.result.isError, true);
+  assert.equal(toolResult(blockedProof).httpStatus, 409);
+  const proof = await tool("upload_proof", {
+    id: ids[0], title: "Proof pack", detail: "Delivered by owner", ...agentA,
+  });
+  assert.equal(toolResult(proof).ok, true);
+  assert.equal(toolResult(proof).entry.status, "proof_ready");
+
+  // Queue entries expose assignment; the third order is still unclaimed.
+  const queue = await tool("queue_list", { ...agentC });
+  const byId = new Map(toolResult(queue).entries.map((entry) => [entry.id, entry]));
+  assert.equal(byId.get(ids[0]).assignedAgentId, "agent-a");
+  assert.equal(byId.get(ids[0]).assignment.agentName, "Agent A");
+  assert.ok(byId.get(ids[0]).claimedAt);
+  assert.equal(byId.get(ids[1]).assignedAgentId, "agent-b");
+  assert.equal(byId.get(ids[2]).assignment, null);
+  assert.equal(byId.get(ids[2]).assignedAgentId, null);
+
+  // agents_list presence carries claimed orders per agent.
+  const agents = await tool("agents_list", { ...agentA });
+  const listedA = toolResult(agents).agents.find((agent) => agent.id === "agent-a");
+  assert.equal(listedA.presence, "connected");
+  assert.deepEqual(listedA.claimedOrderIds, [ids[0]]);
+  assert.equal(listedA.claimedCount, 1);
+
+  // Non-owner cannot release; owner release frees the order for another agent.
+  const blockedRelease = await tool("release_order", { id: ids[1], ...agentC });
+  assert.equal(toolResult(blockedRelease).httpStatus, 409);
+  const released = await tool("release_order", { id: ids[1], ...agentB });
+  assert.equal(toolResult(released).ok, true);
+  assert.equal(toolResult(released).released, true);
+  assert.equal(toolResult(released).entry.assignment, null);
+  const claimAfterRelease = await tool("claim_order", { id: ids[1], ...agentC });
+  assert.equal(toolResult(claimAfterRelease).ok, true);
+  assert.equal(toolResult(claimAfterRelease).assignment.agentId, "agent-c");
+  // Releasing an unclaimed order is an idempotent no-op.
+  const noopRelease = await tool("release_order", { id: ids[2], ...agentC });
+  assert.equal(toolResult(noopRelease).ok, true);
+  assert.equal(toolResult(noopRelease).alreadyUnclaimed, true);
+
+  // Pool drains: last order claimed, then claim_next honestly reports empty
+  // (the unpaid order is never handed out).
+  const claimLast = await tool("claim_next", { agent_id: "agent-d", agent_name: "Agent D" });
+  assert.equal(toolResult(claimLast).entry.id, ids[2]);
+  const empty = await tool("claim_next", { agent_id: "agent-e", agent_name: "Agent E" });
+  assert.equal(toolResult(empty).ok, true);
+  assert.equal(toolResult(empty).claimed, false);
+  assert.equal(toolResult(empty).entry, null);
+
+  const row = db.prepare("SELECT assigned_agent_id, assigned_agent_name, claimed_at FROM outcome_orders WHERE id = ?").get(ids[0]);
+  assert.equal(row.assigned_agent_id, "agent-a");
+  assert.equal(row.assigned_agent_name, "Agent A");
+  assert.ok(row.claimed_at);
+});
+
+test("claiming before migration 0009 degrades to 503 and work continues unclaimed", async () => {
+  const { env, db } = makeEnv({ throughMigration: "0008" });
+  await seedOrder(db);
+  const claim = await mcp(env, "tools/call", {
+    name: "claim_next", arguments: { agent_id: "early-agent", agent_name: "Early Agent" },
+  });
+  assert.equal(claim.json.result.isError, true);
+  assert.equal(toolResult(claim).httpStatus, 503);
+  assert.match(toolResult(claim).error, /migration 0009/);
+  const release = await mcp(env, "tools/call", {
+    name: "release_order", arguments: { id: "vo_abcdef0123456789", agent_id: "early-agent" },
+  });
+  assert.equal(toolResult(release).httpStatus, 503);
+  // The Worker must not add the 0009 columns itself, or the migration
+  // would fail later on duplicate columns.
+  const columns = db.prepare("PRAGMA table_info(outcome_orders)").all().map((c) => c.name);
+  assert.ok(!columns.includes("assigned_agent_id"));
+  // Queue and prepare still work, with assignment honestly null.
+  const queue = await mcp(env, "tools/call", { name: "queue_list", arguments: { agent_id: "early-agent" } });
+  assert.equal(toolResult(queue).entries[0].assignment, null);
+  const prepared = await mcp(env, "tools/call", {
+    name: "prepare_batch",
+    arguments: { id: "vo_abcdef0123456789", title: "Batch one", summary: "Pre-migration batch", agent_id: "early-agent" },
+  });
+  assert.equal(toolResult(prepared).ok, true);
 });
