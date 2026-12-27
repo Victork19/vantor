@@ -63,7 +63,7 @@ async function getPublicInvoice(env, rawToken) {
   return { ...invoice, items: items.results, paid_minor: Number(paid?.paid || 0) }
 }
 async function checkout(request, env, origin) {
-  const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' }
+  const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-operator-key', Vary: 'Origin' }
   if (!env.DB || !env.BACHS_API_KEY) return json({ error: 'Payment provider is not configured' }, 503, cors)
   const body = await request.json().catch(() => null); const invoice = await getPublicInvoice(env, body?.token)
   if (!invoice || invoice.status === 'Draft' || invoice.status === 'Cancelled') return json({ error: 'Invoice is not payable' }, 400, cors)
@@ -129,8 +129,8 @@ async function publicLink(request, env, invoiceId) {
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url); const origin = env.FRONTEND_ORIGIN || '*'; const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' }
-    if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) return new Response(null, { status: 204, headers: cors })
+    const url = new URL(request.url); const origin = env.FRONTEND_ORIGIN || '*'; const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-operator-key', Vary: 'Origin' }
+    if (request.method === 'OPTIONS' && (url.pathname.startsWith('/api/') || url.pathname === '/mcp')) return new Response(null, { status: 204, headers: cors })
     if (url.pathname === '/api/health' && request.method === 'GET') { const response = { worker: 'ok', version: buildVersion, database: 'missing', bachs: env.BACHS_API_KEY ? 'configured' : 'missing' }; if (env.DB) { try { const result = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('invoices','payments','payment_events')").first(); response.database = Number(result?.count || 0) === 3 ? 'connected' : 'incomplete' } catch { response.database = 'error' } } return json(response, response.database === 'connected' && response.bachs === 'configured' ? 200 : 503, cors) }
     if (url.pathname === '/api/auth/status' && request.method === 'GET') return json({ emailConfigured: Boolean(configuredValue(env.ADMIN_EMAIL)), configuredEmail: configuredValue(env.ADMIN_EMAIL).toLowerCase() || null, passwordConfigured: Boolean(configuredValue(env.ADMIN_PASSWORD)), passwordHashConfigured: passwordHashLooksValid(env), authMethod: configuredValue(env.ADMIN_PASSWORD) ? 'ADMIN_PASSWORD' : 'ADMIN_PASSWORD_HASH', sessionSecretConfigured: Boolean(configuredValue(env.SESSION_SECRET)), version: buildVersion }, 200, cors)
     if (url.pathname === '/api/auth/login' && request.method === 'POST') {

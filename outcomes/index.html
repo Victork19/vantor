@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VantorCo Outcomes: buy the outcome, approve the work</title>
+<meta name="description" content="Five done-for-you outcome pilots. Admissions follow up, fee collection, delivery recovery, document chase, dead list revival. You approve every batch. Proof uploaded.">
+<meta property="og:title" content="VantorCo Outcomes: buy the outcome, approve the work">
+<meta property="og:description" content="Pick an outcome. We work your list. You approve every message before it sends, and proof is uploaded as work lands.">
+<style>
+:root{
+  --ink:#14201a; --pine:#1d3325; --pine2:#2e5b29; --signal:#59a53d; --signal-bright:#8dd455;
+  --bone:#f4f1e8; --paper:#fbf9f2; --muted:#5c6a5f; --line:rgba(20,32,26,.14);
+  --card:#ffffff; --radius:20px;
+  --serif:Georgia,"Times New Roman",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:var(--sans);background:var(--bone);color:var(--ink);line-height:1.55;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:1180px;margin:0 auto;padding:0 6vw}
+@media(max-width:640px){.wrap{padding:0 20px}}
+
+/* aurora mesh background, North Glow greens, rebuilt native CSS */
+.hero{position:relative;overflow:hidden;background:linear-gradient(160deg,#101a13 0%,#161c19 55%,#1d3325 100%);color:var(--bone)}
+.hero .glow{position:absolute;border-radius:50%;filter:blur(70px);opacity:.55;pointer-events:none}
+.hero .g1{width:560px;height:560px;background:#2e5b29;top:-220px;right:-120px;animation:drift 26s ease-in-out infinite alternate}
+.hero .g2{width:420px;height:420px;background:#498536;bottom:-240px;left:-100px;opacity:.35;animation:drift 32s ease-in-out infinite alternate-reverse}
+.hero .g3{width:260px;height:260px;background:#8dd455;top:40px;left:38%;opacity:.16;animation:drift 22s ease-in-out infinite alternate}
+@keyframes drift{from{transform:translate(0,0) scale(1)}to{transform:translate(60px,40px) scale(1.12)}}
+.hero .grain{position:absolute;inset:0;opacity:.05;pointer-events:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.6'/%3E%3C/svg%3E")}
+@media(prefers-reduced-motion:reduce){.hero .glow{animation:none}html{scroll-behavior:auto}}
+
+nav{position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;padding:26px 0}
+.logo{font-weight:800;letter-spacing:.02em;font-size:19px;text-decoration:none}
+.logo span{color:var(--signal-bright)}
+.navlinks{display:flex;gap:28px;font-size:15px}
+.navlinks a{text-decoration:none;opacity:.85}
+.navlinks a:hover{opacity:1;color:var(--signal-bright)}
+@media(max-width:640px){.navlinks{gap:16px;font-size:14px}.logo{font-size:16px;white-space:nowrap}.navlinks a:nth-child(2){display:none}.navlinks a{white-space:nowrap}}
+
+.hero-inner{position:relative;z-index:2;padding:9vh 0 11vh;max-width:820px}
+h1{font-family:var(--serif);font-weight:500;font-size:clamp(44px,7.2vw,84px);line-height:1.04;letter-spacing:-.01em}
+h1 em{font-style:normal;color:var(--signal-bright)}
+.lede{margin-top:26px;font-size:clamp(17px,2.2vw,21px);color:rgba(244,241,232,.86);max-width:620px}
+.cta-row{margin-top:38px;display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.btn{display:inline-block;background:var(--signal);color:#fff;text-decoration:none;font-weight:700;font-size:16px;padding:16px 30px;border-radius:999px;border:0;cursor:pointer;transition:transform .15s ease,background .15s ease}
+.btn:hover{background:var(--pine2);transform:translateY(-1px)}
+.btn.ghost{background:transparent;color:inherit;border:1px solid var(--line)}
+.hero .btn.ghost{border-color:rgba(244,241,232,.35);color:var(--bone)}
+.btn.small{padding:11px 20px;font-size:14px}
+.btn[disabled]{opacity:.55;cursor:wait;transform:none}
+.steps{position:relative;z-index:2;display:grid;grid-template-columns:repeat(3,1fr);gap:0;border-top:1px solid rgba(244,241,232,.18);margin-top:8vh}
+.step{padding:26px 26px 34px 0}
+.step b{font-family:var(--mono);font-size:13px;color:var(--signal-bright);display:block;margin-bottom:8px}
+.step p{font-size:15px;color:rgba(244,241,232,.85);max-width:300px}
+@media(max-width:760px){.steps{grid-template-columns:1fr}.step{padding:18px 0}}
+
+section{padding:11vh 0}
+h2{font-family:var(--serif);font-weight:500;font-size:clamp(32px,4.6vw,52px);line-height:1.1;max-width:720px}
+.sub{margin-top:16px;color:var(--muted);font-size:17px;max-width:640px}
+.currency-note{margin-top:14px;font-size:14px;color:var(--muted)}
+
+.grid{margin-top:56px;display:grid;grid-template-columns:repeat(2,1fr);gap:22px}
+@media(max-width:860px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:34px;display:flex;flex-direction:column;transition:transform .18s ease,box-shadow .18s ease}
+.card:hover{transform:translateY(-3px);box-shadow:0 18px 44px rgba(20,32,26,.10)}
+.card .rank{font-family:var(--mono);font-size:12px;letter-spacing:.14em;color:var(--signal);text-transform:uppercase}
+.card h3{font-family:var(--serif);font-weight:500;font-size:27px;line-height:1.2;margin:12px 0 10px}
+.card .outcome{font-size:16.5px;color:var(--ink)}
+.card .buyer{margin-top:12px;font-size:14px;color:var(--muted)}
+.card .scope{margin-top:6px;font-size:14px;color:var(--muted)}
+.price-row{margin-top:auto;padding-top:26px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.price{font-size:30px;font-weight:800;letter-spacing:-.01em}
+.price small{display:block;font-size:13px;font-weight:600;color:var(--muted);letter-spacing:0}
+.card .open{font-weight:700;color:var(--pine2);text-decoration:none;white-space:nowrap}
+.card .open:hover{text-decoration:underline}
+.card.bundle{background:linear-gradient(150deg,var(--pine) 0%,var(--pine2) 100%);color:var(--bone);border:0}
+.card.bundle .outcome,.card.bundle .buyer,.card.bundle .scope{color:rgba(244,241,232,.88)}
+.card.bundle .rank{color:var(--signal-bright)}
+.card.bundle .price small{color:rgba(244,241,232,.75)}
+.card.bundle .open{color:var(--signal-bright)}
+
+.how{background:var(--paper);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.how-grid{margin-top:52px;display:grid;grid-template-columns:repeat(4,1fr);gap:28px}
+@media(max-width:960px){.how-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:560px){.how-grid{grid-template-columns:1fr}}
+.how-item b{font-family:var(--mono);font-size:13px;color:var(--signal);display:block;margin-bottom:10px}
+.how-item h4{font-size:18px;margin-bottom:8px}
+.how-item p{color:var(--muted);font-size:15px}
+.honest{margin-top:56px;background:var(--bone);border:1px solid var(--line);border-radius:var(--radius);padding:30px 34px;font-size:16px;max-width:820px}
+.honest b{color:var(--pine2)}
+
+footer{background:var(--ink);color:rgba(244,241,232,.8);padding:56px 0;font-size:14.5px}
+footer .wrap{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap}
+footer a{color:var(--signal-bright);text-decoration:none}
+
+/* detail + forms */
+.page{padding:64px 0 110px}
+.back{font-weight:700;color:var(--pine2);text-decoration:none;font-size:15px}
+.detail-head{margin-top:34px;max-width:800px}
+.detail-head h1{font-size:clamp(38px,5.6vw,64px);color:var(--ink)}
+.detail-head h1 em{color:var(--signal)}
+.detail-grid{margin-top:56px;display:grid;grid-template-columns:1.5fr 1fr;gap:56px;align-items:start}
+@media(max-width:900px){.detail-grid{grid-template-columns:1fr}}
+.detail-grid h4{font-size:15px;letter-spacing:.1em;text-transform:uppercase;color:var(--signal);margin:38px 0 14px}
+.detail-grid h4:first-child{margin-top:0}
+.detail-grid p{font-size:17px;color:#2c3a30}
+ul.ticks{list-style:none}
+ul.ticks li{padding:9px 0 9px 30px;position:relative;font-size:16px;border-bottom:1px solid var(--line)}
+ul.ticks li::before{content:"✓";position:absolute;left:2px;color:var(--signal);font-weight:800}
+ul.cross li::before{content:"✕";color:#9a4a3a}
+.buybox{position:sticky;top:28px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:32px;box-shadow:0 18px 44px rgba(20,32,26,.08)}
+.buybox .price{font-size:38px}
+.buybox .row{display:flex;justify-content:space-between;gap:14px;padding:12px 0;border-bottom:1px solid var(--line);font-size:15px}
+.buybox .row span:first-child{color:var(--muted)}
+.buybox .btn{width:100%;text-align:center;margin-top:22px}
+.buybox .fine{margin-top:16px;font-size:13.5px;color:var(--muted)}
+
+form.intake{margin-top:40px;max-width:680px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:36px}
+.field{margin-bottom:20px}
+label{display:block;font-weight:700;font-size:14.5px;margin-bottom:8px}
+input[type=text],input[type=email],textarea,select{width:100%;padding:14px 16px;border:1px solid var(--line);border-radius:12px;font:inherit;font-size:16px;background:var(--paper);color:var(--ink)}
+input:focus,textarea:focus,select:focus{outline:2px solid var(--signal);outline-offset:1px;border-color:transparent}
+textarea{min-height:130px;resize:vertical}
+.consent{display:flex;gap:12px;align-items:flex-start;font-size:15px;background:var(--bone);border:1px solid var(--line);border-radius:12px;padding:16px}
+.consent input{margin-top:3px;width:18px;height:18px;accent-color:var(--signal)}
+.msg{margin-top:18px;padding:16px 18px;border-radius:12px;font-size:15px;display:none}
+.msg.err{display:block;background:#f7e8e2;color:#7a3423;border:1px solid #e3bda9}
+.msg.ok{display:block;background:#e6f2dd;color:var(--pine);border:1px solid #bcd8a8}
+.msg a{font-weight:800}
+
+/* status dashboard */
+.status-card{margin-top:36px;max-width:760px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:34px}
+.pill{display:inline-block;padding:6px 14px;border-radius:999px;background:#e6f2dd;color:var(--pine2);font-weight:800;font-size:13px;letter-spacing:.04em}
+.track{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:28px 0}
+.track div{border-top:4px solid var(--line);padding-top:10px;font-size:13.5px;color:var(--muted);font-weight:600}
+.track div.on{border-color:var(--signal);color:var(--ink)}
+@media(max-width:640px){.track{grid-template-columns:repeat(2,1fr)}}
+.batch{background:var(--bone);border:1px solid var(--line);border-radius:14px;padding:22px;margin-top:20px}
+.batch h4{font-size:18px;margin-bottom:8px}
+.batch p{color:#2c3a30;font-size:15.5px}
+.approve-row{display:flex;gap:14px;margin-top:20px;flex-wrap:wrap}
+.proof-item{border-bottom:1px solid var(--line);padding:16px 0}
+.proof-item b{display:block}
+.proof-item span{color:var(--muted);font-size:14px}
+.proof-item a{color:var(--pine2);font-weight:700}
+.empty{color:var(--muted);font-size:15px;padding:14px 0}
+
+/* operator */
+.op-entry{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px;margin-top:18px}
+.op-entry h4{font-size:17px}
+.op-entry .meta{color:var(--muted);font-size:14px;margin:6px 0 12px}
+.op-entry details{margin:10px 0;font-size:14.5px}
+.op-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-top:14px}
+@media(max-width:760px){.op-grid{grid-template-columns:1fr}}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+// Same API host as the desk: VITE_API_BASE_URL is injected by Vite at build
+// time into outcomes/index.html and points at the existing desk Worker
+// (workers.dev), which holds the Bachs secrets. Empty means same origin,
+// which is correct when this page is served by that Worker itself.
+const API_BASE = ("%VITE_API_BASE_URL%".startsWith("%") ? "" : "%VITE_API_BASE_URL%").replace(/\/$/, "");
+const api = (path) => API_BASE + path;
+const OFFERS = [
+ {slug:"admissions",rank:1,name:"Admissions Push Pilot",outcome:"Every parent enquiry answered, followed up, and pushed to a school tour.",buyer:"Private school proprietors and registrars",pain:"A parent enquires, nobody follows up twice, and the child enrols at the school that replied. One empty seat is a full year of fees lost.",scope:"14 days, up to 100 parent enquiries your school lawfully holds",pilotDisplay:"₦75,000",depositDisplay:"₦37,500",subDisplay:"₦100,000 to ₦150,000",subNote:"per month in admissions season",included:["Enquiry list cleaned and segmented by class","3 follow up touches per parent, drafted for your approval","Replies triaged daily","Tour invites sent spaced, no shows re-invited once","End of pilot proof pack"],notIncluded:["Advertising or bought parent lists","Promising enrolments","Fee collection, that is the Fee Collection pilot"],proof:["Enquiries contacted","Replies received","Tours booked","Tours attended","Still warm list with next action per parent"],youSupply:"Your enquiry list: parent name, contact, class sought, date of enquiry, how it arrived. No list, no pilot.",bundle:true},
+ {slug:"fee-collection",rank:2,name:"Fee Collection Cycle Pilot",outcome:"Fees collected and matched, without your staff chasing screenshots.",buyer:"Schools, associations, estates and cooperatives",pain:"Term starts, half the fees unpaid, staff chasing parents, payment screenshots that may be fake, and no clean list of who has paid.",scope:"21 days, up to 200 debtors on one list",pilotDisplay:"₦75,000",depositDisplay:"₦37,500",subDisplay:"₦100,000 to ₦150,000",subNote:"per month in term",included:["Debtor list checked and cleaned","Polite reminder sequence drafted per debtor","Batches sent spaced after your approval","Payments matched to bank or gateway evidence","Receipts drafted for your approval","Weekly unpaid list with next action per name"],notIncluded:["Holding your money","Threatening messages","Marking anyone paid on a screenshot alone","Legal recovery"],proof:["Reminders sent with dates","Payments matched with evidence reference","Receipts issued after approval","Unpaid list movement, start to end"],youSupply:"Your debtor list: name, contact, amount owed, class or membership, and the account parents pay into.",bundle:true},
+ {slug:"delivery-recovery",rank:3,name:"Delivery Recovery Pilot",outcome:"Every customer updated before they call you. Failed deliveries recovered the same week.",buyer:"Dispatch and courier company owners",pain:"Failed deliveries, customers calling to ask where their parcel is, riders unreachable, returns piling up. Every failed delivery burns fuel twice.",scope:"14 days, one dispatch operation, up to 100 parcels a day",pilotDisplay:"₦100,000",depositDisplay:"₦50,000",subDisplay:"₦100,000 to ₦200,000",subNote:"per month by parcel volume",included:["Daily delivery sheet checked before use","Customer updates drafted per status, approved in batch","Failed delivery reasons collected from replies","Redelivery slots offered after your approval","Daily exception summary for the owner"],notIncluded:["Rider management","Inventing parcel locations","Refund promises","Handling cash on delivery money"],proof:["Updates sent with dates","Customer replies","Failure reasons by category","Redeliveries booked","Failed rate movement from your records"],youSupply:"One real daily delivery sheet. We check its quality together first. If the sheet is fiction, there is no sale.",bundle:false},
+ {slug:"document-chase",rank:4,name:"Month End Document Chase Pilot",outcome:"Client documents in before deadline, without your team chasing.",buyer:"Accounting and bookkeeping firm partners",pain:"Month end close blocked because clients have not sent invoices, bank statements or receipts. Accountants chase by message instead of doing accounting.",scope:"One month end cycle, up to 30 clients",pilotDisplay:"₦125,000",depositDisplay:"₦62,500",subDisplay:"₦100,000 to ₦250,000",subNote:"per month by client count",included:["Missing document list checked per client","Polite escalating chases drafted, partner approves every batch","Received documents logged against your checklist","Weekly still missing report per client"],notIncluded:["Tax or accounting advice","Filing anything","Touching client bank accounts","Judging document correctness"],proof:["Chases sent with dates","Documents received per client","Clients complete","Close delay movement from your records"],youSupply:"The missing document list per client, under a written confidentiality note agreed before any list moves.",bundle:false},
+ {slug:"dead-list-revival",rank:5,name:"Dead List Revival Pilot",outcome:"We wake up your old enquiries and bring back booked calls.",buyer:"Real estate, tours, clinics, training and other high ticket services",pain:"Months of enquiries sitting cold. Every dead lead was already paid for. Nobody follows up because staff are busy with today.",scope:"14 days, one dead list, up to 200 enquiries you lawfully hold",pilotDisplay:"₦50,000",depositDisplay:"₦25,000",subDisplay:"₦50,000 to ₦100,000",subNote:"per month for ongoing revival",included:["List checked for consent basis and duplicates","Leads segmented by age and value","Personal revival message per lead, referencing their original enquiry","Replies triaged, calls booked into your calendar"],notIncluded:["Scraped or bought lists, refused every time","Promising sales","Discounting in your name without approval"],proof:["Messages sent with dates","Replies received","Calls booked with dates","Warm list handed back with next action"],youSupply:"Your dead list: name, contact, original enquiry, date. One revived high ticket sale pays for a year.",bundle:false},
+];
+let BUNDLE = {name:"School bundle: admissions plus fee collection",pilotDisplay:"₦125,000",depositDisplay:"₦62,500",subDisplay:"₦150,000 to ₦200,000",subNote:"per month across the year"};
+let currencyNote = "Prices in naira. Deposit is paid by direct checkout. Balance is due when your proof pack is delivered.";
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const app = document.getElementById("app");
+
+async function loadPricing(){
+  try{
+    const r = await fetch(api("/api/outcomes/locale"));
+    if(!r.ok) return;
+    const p = await r.json();
+    currencyNote = p.note;
+    (p.offers || []).forEach((po) => {
+      const o = OFFERS.find((x) => x.slug === po.slug);
+      if(o) Object.assign(o, po);
+    });
+    if(p.bundle) BUNDLE = {...BUNDLE, ...p.bundle};
+  }catch(e){/* static naira fallback stays */}
+}
+
+function nav(dark){
+  return `<nav><a class="logo" href="#/">VantorCo <span>Outcomes</span></a>
+  <div class="navlinks"><a href="#/#outcomes">Outcomes</a><a href="#/#how">How it works</a><a href="#/status">My pilot</a></div></nav>`;
+}
+function footer(){
+  return `<footer><div class="wrap">
+    <div><b style="color:#f4f1e8">VantorCo Outcomes</b><br>Buy the outcome. Approve the work. See the proof.</div>
+    <div>Deposit paid by direct checkout. Balance due on proof pack delivery. Questions: <a href="mailto:bigvik.dev@gmail.com">bigvik.dev@gmail.com</a></div>
+  </div></footer>`;
+}
+
+function homePage(){
+  const cards = OFFERS.map((o) => `
+    <article class="card">
+      <div class="rank">Outcome ${o.rank} of 5</div>
+      <h3>${esc(o.name)}</h3>
+      <p class="outcome">${esc(o.outcome)}</p>
+      <p class="buyer">For: ${esc(o.buyer)}</p>
+      <p class="scope">${esc(o.scope)}</p>
+      <div class="price-row">
+        <div class="price">${esc(o.pilotDisplay)}<small>pilot, ${esc(o.depositDisplay)} deposit to start</small></div>
+        <a class="open" href="#/outcome/${o.slug}">See the outcome →</a>
+      </div>
+    </article>`).join("");
+  app.innerHTML = `
+  <header class="hero"><div class="glow g1"></div><div class="glow g2"></div><div class="glow g3"></div><div class="grain"></div>
+    <div class="wrap">${nav(true)}
+      <div class="hero-inner">
+        <h1>Buy the outcome.<br><em>Approve the work.</em></h1>
+        <p class="lede">Five done-for-you pilots that work the list you already hold: parent enquiries, unpaid fees, failed deliveries, missing documents, dead leads. Nothing sends in your name until you approve it. Proof is uploaded as work lands.</p>
+        <div class="cta-row"><a class="btn" href="#/#outcomes">Pick your outcome</a><a class="btn ghost" href="#/#how">How it works</a></div>
+      </div>
+      <div class="steps">
+        <div class="step"><b>01</b><p>You pick an outcome and hand over the list you already hold.</p></div>
+        <div class="step"><b>02</b><p>We prepare every message. You approve each batch before it sends.</p></div>
+        <div class="step"><b>03</b><p>Proof lands on your dashboard: sent, replied, booked, matched.</p></div>
+      </div>
+    </div>
+  </header>
+  <section id="outcomes"><div class="wrap">
+    <h2>Five outcomes. One machine.</h2>
+    <p class="sub">Each pilot is bounded, priced, and delivered by hand first. Deposit is half the pilot price. Balance is due when your proof pack is delivered, never on a guaranteed result.</p>
+    <p class="currency-note" id="currency-note">${esc(currencyNote)}</p>
+    <div class="grid">${cards}
+      <article class="card bundle">
+        <div class="rank">For schools</div>
+        <h3>${esc(BUNDLE.name)}</h3>
+        <p class="outcome">Admissions in season, fees in term. One subscription that works all year.</p>
+        <p class="buyer">Offered once one school pilot is agreed, never as the first ask.</p>
+        <div class="price-row">
+          <div class="price">${esc(BUNDLE.pilotDisplay)}<small>both pilots, ${esc(BUNDLE.depositDisplay)} deposit to start</small></div>
+          <a class="open" href="#/outcome/admissions">Start with admissions →</a>
+        </div>
+      </article>
+    </div>
+  </div></section>
+  <section class="how" id="how"><div class="wrap">
+    <h2>How buying an outcome works</h2>
+    <div class="how-grid">
+      <div class="how-item"><b>01</b><h4>Intake</h4><p>Pick the outcome, tell us about your list. Your entry lands in the queue and you get a private status link.</p></div>
+      <div class="how-item"><b>02</b><h4>Deposit</h4><p>Pay the deposit by direct checkout, half the pilot price. Your pilot enters the queue the moment payment is verified.</p></div>
+      <div class="how-item"><b>03</b><h4>Approval gate</h4><p>Every batch is prepared and shown to you. Nothing sends, and no money decision is made, until you approve it.</p></div>
+      <div class="how-item"><b>04</b><h4>Proof</h4><p>Work lands on your dashboard as it happens. The pilot ends with a proof pack from your own records.</p></div>
+    </div>
+    <div class="honest"><b>Honest limits.</b> No enrolment, collection, recovery, close or sale is ever guaranteed. What is guaranteed is a properly worked list, your approval on every batch, and proof you can check. Lists must be ones you lawfully hold. Scraped or bought lists are refused. Nobody is marked paid on a screenshot alone.</div>
+  </div></section>
+  ${footer()}`;
+}
+
+function detailPage(slug){
+  const o = OFFERS.find((x) => x.slug === slug);
+  if(!o){ location.hash = "#/"; return; }
+  app.innerHTML = `<div class="wrap page">
+    ${nav(false)}
+    <a class="back" href="#/#outcomes">← All outcomes</a>
+    <div class="detail-head">
+      <h1>${esc(o.name.replace(" Pilot",""))}.<br><em>${esc(o.outcome)}</em></h1>
+      <p class="sub">For ${esc(o.buyer.toLowerCase())}. ${esc(o.scope)}.</p>
+    </div>
+    <div class="detail-grid">
+      <div>
+        <h4>The pain</h4><p>${esc(o.pain)}</p>
+        <h4>What we do</h4><ul class="ticks">${o.included.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>
+        <h4>What we never do</h4><ul class="ticks cross">${o.notIncluded.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>
+        <h4>Your proof pack</h4><ul class="ticks">${o.proof.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>
+        <h4>What you supply</h4><p>${esc(o.youSupply)}</p>
+        ${o.bundle ? `<h4>School bundle</h4><p>Once one school pilot is agreed, admissions plus fee collection together are ${esc(BUNDLE.pilotDisplay)} instead of two separate pilots, deposit ${esc(BUNDLE.depositDisplay)}, then ${esc(BUNDLE.subDisplay)} ${esc(BUNDLE.subNote)}.</p>` : ""}
+      </div>
+      <aside class="buybox">
+        <div class="price">${esc(o.pilotDisplay)}<small style="display:block;font-size:14px;color:var(--muted);font-weight:600">pilot price</small></div>
+        <div class="row"><span>Deposit to start</span><b>${esc(o.depositDisplay)}</b></div>
+        <div class="row"><span>Balance</span><b>On proof pack delivery</b></div>
+        <div class="row"><span>After the pilot</span><b>${esc(o.subDisplay)}</b></div>
+        <div class="row"><span>Subscription</span><b>${esc(o.subNote)}</b></div>
+        <a class="btn" href="#/start/${o.slug}">Start this pilot</a>
+        <p class="fine">${esc(currencyNote)} You approve every batch before anything sends in your name.</p>
+      </aside>
+    </div>
+  </div>${footer()}`;
+}
+
+function startPage(slug){
+  const bundle = slug === "school-bundle";
+  const o = bundle ? {slug, name:BUNDLE.name, pilotDisplay:BUNDLE.pilotDisplay, depositDisplay:BUNDLE.depositDisplay} : OFFERS.find((x) => x.slug === slug);
+  if(!o){ location.hash = "#/"; return; }
+  app.innerHTML = `<div class="wrap page">
+    ${nav(false)}
+    <a class="back" href="#/outcome/${bundle ? "admissions" : o.slug}">← Back to the outcome</a>
+    <div class="detail-head">
+      <h1>Start: <em>${esc(o.name)}</em></h1>
+      <p class="sub">Pilot ${esc(o.pilotDisplay)}. Pay the ${esc(o.depositDisplay)} deposit by direct checkout to start. Balance on proof pack delivery.</p>
+    </div>
+    <form class="intake" id="intake-form">
+      <div class="field"><label for="f-name">Your name</label><input id="f-name" type="text" autocomplete="name" required></div>
+      <div class="field"><label for="f-email">Email for checkout and proof pack</label><input id="f-email" type="email" autocomplete="email" required></div>
+      <div class="field"><label for="f-business">School or business name</label><input id="f-business" type="text" autocomplete="organization" required></div>
+      <div class="field"><label for="f-role">Your role</label><input id="f-role" type="text" placeholder="Proprietor, registrar, owner, partner"></div>
+      <div class="field"><label for="f-size">Roughly how many names on your list?</label><input id="f-size" type="text" placeholder="For example: about 80 parents"></div>
+      <div class="field"><label for="f-details">Your list, and how you handle it today</label>
+      <textarea id="f-details" placeholder="What list do you hold, where did it come from, and who follows up today: your team by hand, or does it wait until someone remembers?" required></textarea></div>
+      <label class="consent"><input id="f-consent" type="checkbox">
+      <span>I understand the approval gate: nothing sends in my name, and no money decision is made, until I approve it. My list is one I lawfully hold.</span></label>
+      <div class="msg" id="intake-msg"></div>
+      <button class="btn" type="submit" id="intake-btn" style="margin-top:24px;width:100%">Pay deposit and start</button>
+      <p class="fine" style="margin-top:14px;color:var(--muted);font-size:13.5px">You will be taken to secure checkout for the deposit. Your pilot enters the queue once payment is verified.</p>
+    </form>
+  </div>${footer()}`;
+  document.getElementById("intake-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = document.getElementById("intake-btn");
+    const msg = document.getElementById("intake-msg");
+    btn.disabled = true; btn.textContent = "Opening checkout";
+    msg.className = "msg"; msg.textContent = "";
+    try{
+      const r = await fetch(api("/api/outcomes/checkout"), {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({
+        slug: o.slug,
+        name: document.getElementById("f-name").value,
+        email: document.getElementById("f-email").value,
+        business: document.getElementById("f-business").value,
+        role: document.getElementById("f-role").value,
+        listSize: document.getElementById("f-size").value,
+        details: document.getElementById("f-details").value,
+        consent: document.getElementById("f-consent").checked,
+      })});
+      const data = await r.json();
+      if(!r.ok || !data.ok) throw new Error(data.error || "Something failed. Nothing was stored.");
+      localStorage.setItem("vo_status", JSON.stringify({id:data.id, token:data.statusToken}));
+      if(data.checkout_url){ msg.className = "msg ok"; msg.textContent = "Opening secure checkout for your deposit."; location.href = data.checkout_url; return; }
+      msg.className = "msg ok";
+      msg.innerHTML = `You are in the queue for <b>${esc(o.name)}</b>. ${esc(data.next)} <a href="#/status">Open your pilot dashboard →</a>`;
+      btn.textContent = "In the queue";
+    }catch(err){
+      msg.className = "msg err"; msg.textContent = err.message;
+      btn.disabled = false; btn.textContent = "Join the queue";
+    }
+  });
+}
+
+const TRACK = ["In queue","Agent working","Your approval","Proof uploaded"];
+function trackIndex(status){
+  if(status === "queued") return 0;
+  if(status === "agent_working" || status === "needs_info") return 1;
+  if(status === "awaiting_approval" || status === "rejected_by_user") return 2;
+  return 3;
+}
+async function statusPage(){
+  const saved = JSON.parse(localStorage.getItem("vo_status") || "null");
+  const params = new URLSearchParams(location.hash.split("?")[1] || "");
+  const id = params.get("id") || (saved && saved.id);
+  const token = params.get("token") || (saved && saved.token);
+  app.innerHTML = `<div class="wrap page">${nav(false)}
+    <a class="back" href="#/">← All outcomes</a>
+    <div class="detail-head"><h1>Your pilot, <em>live.</em></h1>
+    <p class="sub">Agent working, your approval, proof uploaded. This page is your dashboard.</p></div>
+    <div id="status-body"><p class="empty" style="margin-top:36px">Loading your pilot</p></div>
+  </div>${footer()}`;
+  const body = document.getElementById("status-body");
+  if(!id || !token){
+    body.innerHTML = `<div class="status-card"><p>No pilot found on this device yet. Pick an outcome and join the queue, your dashboard appears here.</p>
+    <p style="margin-top:18px"><a class="btn small" href="#/#outcomes">Pick your outcome</a></p></div>`;
+    return;
+  }
+  async function render(){
+    try{
+      const r = await fetch(api(`/api/outcomes/status?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`));
+      const data = await r.json();
+      if(!r.ok || !data.ok) throw new Error(data.error || "Could not load your pilot.");
+      const e = data.entry;
+      const ti = trackIndex(e.status);
+      const batch = e.preparedBatch ? `<div class="batch">
+        <h4>Prepared for your approval: ${esc(e.preparedBatch.title)}</h4>
+        <p>${esc(e.preparedBatch.summary)}</p>
+        ${e.preparedBatch.count ? `<p style="margin-top:8px"><b>${esc(e.preparedBatch.count)}</b> names in this batch.</p>` : ""}
+        ${e.status === "awaiting_approval" ? `<div class="approve-row">
+          <button class="btn small" id="approve-btn">Approve this batch</button>
+          <button class="btn small ghost" id="reject-btn">Reject</button></div>
+          <p style="margin-top:12px;font-size:14px;color:var(--muted)">Nothing sends until you approve. Rejecting sends nothing and we rework it with you.</p>` : ""}
+      </div>` : "";
+      const proof = (e.proof && e.proof.length) ? e.proof.map((p) => `<div class="proof-item">
+        <b>${esc(p.title)}</b><span>${esc(new Date(p.uploadedAt).toLocaleString())}</span>
+        <p>${esc(p.detail)}</p>${p.link ? `<a href="${esc(p.link)}" target="_blank" rel="noopener">Open proof →</a>` : ""}
+      </div>`).join("") : `<p class="empty">No proof uploaded yet. It lands here as work is done, not only at the end.</p>`;
+      body.innerHTML = `<div class="status-card">
+        <span class="pill">${esc(e.statusLabel)}</span>
+        <h3 style="font-family:var(--serif);font-weight:500;font-size:28px;margin:16px 0 6px">${esc(e.offerName)}</h3>
+        <p style="color:var(--muted)">${esc(e.business)} · pilot ${esc(e.pilotDisplay)} · deposit ${esc(e.depositDisplay)}</p>
+        <div class="track">${TRACK.map((t, i) => `<div class="${i <= ti ? "on" : ""}">${t}</div>`).join("")}</div>
+        ${e.status === "awaiting_payment" || e.status === "payment_failed" ? `<div class="batch"><h4>Deposit not paid yet</h4><p>Your pilot starts once the ${esc(e.depositDisplay)} deposit is verified. Pay by direct checkout, no invoice step.</p><div class="approve-row"><button class="btn small" id="pay-btn">Pay deposit now</button></div></div>` : ""}
+        ${e.operatorNote ? `<p><b>From your operator:</b> ${esc(e.operatorNote)}</p>` : ""}
+        ${batch}
+        <h4 style="margin:30px 0 6px;font-size:15px;letter-spacing:.1em;text-transform:uppercase;color:var(--signal)">Proof</h4>
+        ${proof}
+        <p style="margin-top:22px"><button class="btn small ghost" id="refresh-btn">Refresh</button></p>
+      </div>`;
+      const decide = async (decision) => {
+        const r2 = await fetch(api("/api/outcomes/approve"), {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({id, token, decision})});
+        const d2 = await r2.json();
+        if(!r2.ok || !d2.ok){ alert(d2.error || "Could not record your decision."); return; }
+        render();
+      };
+      const ab = document.getElementById("approve-btn");
+      const rb = document.getElementById("reject-btn");
+      if(ab) ab.addEventListener("click", () => decide("approve"));
+      if(rb) rb.addEventListener("click", () => decide("reject"));
+      document.getElementById("refresh-btn").addEventListener("click", render);
+      const payBtn = document.getElementById("pay-btn");
+      if(payBtn) payBtn.addEventListener("click", async () => {
+        payBtn.disabled = true; payBtn.textContent = "Opening checkout";
+        const r3 = await fetch(api("/api/outcomes/checkout/resume"), {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({id, token})});
+        const d3 = await r3.json();
+        if(d3.checkout_url){ location.href = d3.checkout_url; return; }
+        alert(d3.error || "Checkout could not be opened."); payBtn.disabled = false; payBtn.textContent = "Pay deposit now";
+      });
+    }catch(err){
+      body.innerHTML = `<div class="status-card"><p>${esc(err.message)}</p></div>`;
+    }
+  }
+  render();
+}
+
+function operatorPage(){
+  app.innerHTML = `<div class="wrap page">${nav(false)}
+    <a class="back" href="#/">← Marketplace</a>
+    <div class="detail-head"><h1>Operator <em>queue.</em></h1>
+    <p class="sub">For the VantorCo operator account. The Muse operator works this queue through MCP; this page is the human fallback. Approval gate rules are identical on both.</p></div>
+    <form class="intake" id="op-form" style="max-width:560px">
+      <div class="field"><label for="op-key">Operator key</label><input id="op-key" type="text" autocomplete="off" placeholder="OPERATOR_KEY secret"></div>
+      <div class="msg" id="op-msg"></div>
+      <button class="btn" type="submit" style="width:100%">Load queue</button>
+    </form>
+    <div id="op-list"></div>
+  </div>${footer()}`;
+  const keyInput = document.getElementById("op-key");
+  keyInput.value = sessionStorage.getItem("vo_op_key") || "";
+  document.getElementById("op-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const key = keyInput.value.trim();
+    sessionStorage.setItem("vo_op_key", key);
+    const msg = document.getElementById("op-msg");
+    const list = document.getElementById("op-list");
+    msg.className = "msg"; list.innerHTML = `<p class="empty">Loading queue</p>`;
+    try{
+      const r = await fetch(api("/api/outcomes/operator/queue"), {headers:{"x-operator-key":key}});
+      const data = await r.json();
+      if(!r.ok || !data.ok) throw new Error(data.error || "Could not load the queue.");
+      if(!data.entries.length){ list.innerHTML = `<p class="empty">Queue is empty. No intake yet, and that is the honest number.</p>`; return; }
+      list.innerHTML = data.entries.map((e) => `<div class="op-entry" data-id="${esc(e.id)}">
+        <h4>${esc(e.offerName)} · ${esc(e.business)}</h4>
+        <p class="meta">${esc(e.name)} · ${esc(e.email)} · ${esc(e.statusLabel)} · pilot ${esc(e.pilotDisplay)} · deposit ${esc(e.depositDisplay)} · ${esc(new Date(e.createdAt).toLocaleString())}</p>
+        <details><summary>Buyer details</summary><p style="margin-top:8px">${esc(e.details)}</p></details>
+        <div class="op-grid">
+          <div class="field"><label>Prepared batch title</label><input type="text" class="op-batch-title" placeholder="First reminder batch"></div>
+          <div class="field"><label>Names in batch</label><input type="text" class="op-batch-count" placeholder="80"></div>
+        </div>
+        <div class="field"><label>Batch summary the buyer approves</label><textarea class="op-batch-summary" style="min-height:80px" placeholder="What will send, to whom, spaced how. The buyer reads this before approving."></textarea></div>
+        <div class="approve-row">
+          <button class="btn small op-prepare">Prepare for approval</button>
+          <button class="btn small ghost op-working">Mark agent working</button>
+        </div>
+        <div class="op-grid">
+          <div class="field"><label>Proof title</label><input type="text" class="op-proof-title" placeholder="Week 1 proof"></div>
+          <div class="field"><label>Proof link</label><input type="text" class="op-proof-link" placeholder="https://"></div>
+        </div>
+        <div class="field"><label>Proof detail</label><textarea class="op-proof-detail" style="min-height:80px" placeholder="Sent, replied, booked, matched. Numbers from buyer records only."></textarea></div>
+        <div class="approve-row"><button class="btn small op-proof">Upload proof</button></div>
+        <div class="msg op-entry-msg"></div>
+      </div>`).join("");
+      list.querySelectorAll(".op-entry").forEach((card) => {
+        const id = card.dataset.id;
+        const em = card.querySelector(".op-entry-msg");
+        const post = async (payload) => {
+          em.className = "msg";
+          const r2 = await fetch(api("/api/outcomes/operator/update"), {method:"POST", headers:{"content-type":"application/json","x-operator-key":key}, body: JSON.stringify({id, ...payload})});
+          const d2 = await r2.json();
+          if(!r2.ok || !d2.ok){ em.className = "msg err"; em.textContent = d2.error || "Update failed."; return; }
+          em.className = "msg ok"; em.textContent = "Saved. Status: " + d2.entry.statusLabel;
+        };
+        card.querySelector(".op-prepare").addEventListener("click", () => post({
+          status: "awaiting_approval",
+          preparedBatch: {title: card.querySelector(".op-batch-title").value, summary: card.querySelector(".op-batch-summary").value, count: Number(card.querySelector(".op-batch-count").value) || null},
+        }));
+        card.querySelector(".op-working").addEventListener("click", () => post({status:"agent_working", note:"Your operator is working your list now. The first batch will appear here for your approval."}));
+        card.querySelector(".op-proof").addEventListener("click", () => post({
+          status: "proof_ready",
+          proof: {title: card.querySelector(".op-proof-title").value, detail: card.querySelector(".op-proof-detail").value, link: card.querySelector(".op-proof-link").value},
+        }));
+      });
+    }catch(err){
+      list.innerHTML = "";
+      msg.className = "msg err"; msg.textContent = err.message;
+    }
+  });
+}
+
+function route(){
+  const hash = location.hash || "#/";
+  const path = hash.replace(/^#/, "").split("?")[0];
+  if(path.startsWith("/#")){ homePage(); const el = document.getElementById(path.slice(2)); if(el) el.scrollIntoView(); return; }
+  window.scrollTo(0, 0);
+  if(path === "/" || path === ""){ homePage(); return; }
+  if(path.startsWith("/outcome/")){ detailPage(path.split("/")[2]); return; }
+  if(path.startsWith("/start/")){ startPage(path.split("/")[2]); return; }
+  if(path === "/status"){ statusPage(); return; }
+  if(path === "/operator"){ operatorPage(); return; }
+  homePage();
+}
+window.addEventListener("hashchange", route);
+loadPricing().then(route);
+route();
+</script>
+</body>
+</html>

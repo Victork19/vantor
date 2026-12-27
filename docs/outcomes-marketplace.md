@@ -1,7 +1,11 @@
 # VantorCo Outcomes marketplace
 
-Live page: `/outcomes/` (static `public/outcomes.html`, served by the existing
-Worker assets). One marketplace, five outcome pilots plus the school bundle.
+Live page: `/outcomes/` on the Pages frontend. The page is a Vite entry
+(`outcomes/index.html`) so the build injects `VITE_API_BASE_URL`, the same
+existing desk Worker host on workers.dev that the desk uses and that holds
+the Bachs secrets. All outcomes API and MCP calls go to that Worker, never
+to a separate deployment. `public/outcomes.html` is only a same-origin
+fallback copy for when the Worker serves the page from its own assets. One marketplace, five outcome pilots plus the school bundle.
 Prices approved 27 Dec 2026. Nigeria sees approved naira prices. Other
 countries see indicative conversion from USD anchors; deposit checkout charges
 the USD anchor and the buyer bank converts.
@@ -43,15 +47,17 @@ decision, no work before verified deposit.
 ## MCP tools
 
 `list_outcomes`, `queue_list`, `queue_get`, `prepare_batch`, `upload_proof`,
-`set_status`. Connect the operator agent to `https://vantorco.pages.dev/mcp`
+`set_status`. Connect the operator agent to `<VITE_API_BASE_URL>/mcp` on the existing desk Worker
 with `Authorization: Bearer <OPERATOR_KEY>`. MCP runs the queue, batch
 preparation and proof. It never creates invoices or checkout sessions.
 
 ## Secrets
 
-- `OPERATOR_KEY`: set in Cloudflare Worker production secrets. Until set,
-  operator dashboard and MCP honestly return not-configured.
-- `BACHS_API_KEY`, `BACHS_WEBHOOK_SECRET`: already used by the desk. If
+- `OPERATOR_KEY`: set in the existing desk Worker production secrets (the
+  workers.dev Worker that already holds the Bachs secrets), not on Pages.
+  Until set, operator dashboard and MCP honestly return not-configured.
+- `BACHS_API_KEY`, `BACHS_WEBHOOK_SECRET`: already set on that desk Worker
+  and reused as-is. If
   `BACHS_API_KEY` is missing, intake is still stored and checkout reports
   not-configured instead of faking payment.
 
@@ -63,6 +69,9 @@ Push to `main`. Cloudflare Workers Builds runs `npm run build` then
 and existing Bachs invoice checkout are preserved; only an Outcomes nav
 link, outcomes route dispatch and the webhook payment-event hook were added.
 
-Verify after deploy: `/outcomes/` renders, `/api/outcomes/health` shows
-database connected and checkout bachs-direct, `/api/outcomes/locale` shows
-naira pricing from Nigeria, MCP `tools/list` answers with the operator key.
+Verify after deploy: `/outcomes/` renders on Pages, and on the desk Worker
+host `<VITE_API_BASE_URL>/api/outcomes/health` shows database connected and
+checkout bachs-direct, `<VITE_API_BASE_URL>/api/outcomes/locale` shows naira
+pricing from Nigeria, MCP `tools/list` answers with the operator key.
+A 200 HTML response from vantorco.pages.dev/api/... is the Pages SPA
+fallback, not the API. Do not report that as API proof.

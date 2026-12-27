@@ -162,6 +162,12 @@ textarea{min-height:130px;resize:vertical}
 <body>
 <div id="app"></div>
 <script>
+// Same API host as the desk: VITE_API_BASE_URL is injected by Vite at build
+// time into outcomes/index.html and points at the existing desk Worker
+// (workers.dev), which holds the Bachs secrets. Empty means same origin,
+// which is correct when this page is served by that Worker itself.
+const API_BASE = ("%VITE_API_BASE_URL%".startsWith("%") ? "" : "%VITE_API_BASE_URL%").replace(/\/$/, "");
+const api = (path) => API_BASE + path;
 const OFFERS = [
  {slug:"admissions",rank:1,name:"Admissions Push Pilot",outcome:"Every parent enquiry answered, followed up, and pushed to a school tour.",buyer:"Private school proprietors and registrars",pain:"A parent enquires, nobody follows up twice, and the child enrols at the school that replied. One empty seat is a full year of fees lost.",scope:"14 days, up to 100 parent enquiries your school lawfully holds",pilotDisplay:"₦75,000",depositDisplay:"₦37,500",subDisplay:"₦100,000 to ₦150,000",subNote:"per month in admissions season",included:["Enquiry list cleaned and segmented by class","3 follow up touches per parent, drafted for your approval","Replies triaged daily","Tour invites sent spaced, no shows re-invited once","End of pilot proof pack"],notIncluded:["Advertising or bought parent lists","Promising enrolments","Fee collection, that is the Fee Collection pilot"],proof:["Enquiries contacted","Replies received","Tours booked","Tours attended","Still warm list with next action per parent"],youSupply:"Your enquiry list: parent name, contact, class sought, date of enquiry, how it arrived. No list, no pilot.",bundle:true},
  {slug:"fee-collection",rank:2,name:"Fee Collection Cycle Pilot",outcome:"Fees collected and matched, without your staff chasing screenshots.",buyer:"Schools, associations, estates and cooperatives",pain:"Term starts, half the fees unpaid, staff chasing parents, payment screenshots that may be fake, and no clean list of who has paid.",scope:"21 days, up to 200 debtors on one list",pilotDisplay:"₦75,000",depositDisplay:"₦37,500",subDisplay:"₦100,000 to ₦150,000",subNote:"per month in term",included:["Debtor list checked and cleaned","Polite reminder sequence drafted per debtor","Batches sent spaced after your approval","Payments matched to bank or gateway evidence","Receipts drafted for your approval","Weekly unpaid list with next action per name"],notIncluded:["Holding your money","Threatening messages","Marking anyone paid on a screenshot alone","Legal recovery"],proof:["Reminders sent with dates","Payments matched with evidence reference","Receipts issued after approval","Unpaid list movement, start to end"],youSupply:"Your debtor list: name, contact, amount owed, class or membership, and the account parents pay into.",bundle:true},
@@ -177,7 +183,7 @@ const app = document.getElementById("app");
 
 async function loadPricing(){
   try{
-    const r = await fetch("/api/outcomes/locale");
+    const r = await fetch(api("/api/outcomes/locale"));
     if(!r.ok) return;
     const p = await r.json();
     currencyNote = p.note;
@@ -323,7 +329,7 @@ function startPage(slug){
     btn.disabled = true; btn.textContent = "Opening checkout";
     msg.className = "msg"; msg.textContent = "";
     try{
-      const r = await fetch("/api/outcomes/checkout", {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({
+      const r = await fetch(api("/api/outcomes/checkout"), {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({
         slug: o.slug,
         name: document.getElementById("f-name").value,
         email: document.getElementById("f-email").value,
@@ -373,7 +379,7 @@ async function statusPage(){
   }
   async function render(){
     try{
-      const r = await fetch(`/api/outcomes/status?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`);
+      const r = await fetch(api(`/api/outcomes/status?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`));
       const data = await r.json();
       if(!r.ok || !data.ok) throw new Error(data.error || "Could not load your pilot.");
       const e = data.entry;
@@ -404,7 +410,7 @@ async function statusPage(){
         <p style="margin-top:22px"><button class="btn small ghost" id="refresh-btn">Refresh</button></p>
       </div>`;
       const decide = async (decision) => {
-        const r2 = await fetch("/api/outcomes/approve", {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({id, token, decision})});
+        const r2 = await fetch(api("/api/outcomes/approve"), {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({id, token, decision})});
         const d2 = await r2.json();
         if(!r2.ok || !d2.ok){ alert(d2.error || "Could not record your decision."); return; }
         render();
@@ -417,7 +423,7 @@ async function statusPage(){
       const payBtn = document.getElementById("pay-btn");
       if(payBtn) payBtn.addEventListener("click", async () => {
         payBtn.disabled = true; payBtn.textContent = "Opening checkout";
-        const r3 = await fetch("/api/outcomes/checkout/resume", {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({id, token})});
+        const r3 = await fetch(api("/api/outcomes/checkout/resume"), {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({id, token})});
         const d3 = await r3.json();
         if(d3.checkout_url){ location.href = d3.checkout_url; return; }
         alert(d3.error || "Checkout could not be opened."); payBtn.disabled = false; payBtn.textContent = "Pay deposit now";
@@ -451,7 +457,7 @@ function operatorPage(){
     const list = document.getElementById("op-list");
     msg.className = "msg"; list.innerHTML = `<p class="empty">Loading queue</p>`;
     try{
-      const r = await fetch("/api/outcomes/operator/queue", {headers:{"x-operator-key":key}});
+      const r = await fetch(api("/api/outcomes/operator/queue"), {headers:{"x-operator-key":key}});
       const data = await r.json();
       if(!r.ok || !data.ok) throw new Error(data.error || "Could not load the queue.");
       if(!data.entries.length){ list.innerHTML = `<p class="empty">Queue is empty. No intake yet, and that is the honest number.</p>`; return; }
@@ -481,7 +487,7 @@ function operatorPage(){
         const em = card.querySelector(".op-entry-msg");
         const post = async (payload) => {
           em.className = "msg";
-          const r2 = await fetch("/api/outcomes/operator/update", {method:"POST", headers:{"content-type":"application/json","x-operator-key":key}, body: JSON.stringify({id, ...payload})});
+          const r2 = await fetch(api("/api/outcomes/operator/update"), {method:"POST", headers:{"content-type":"application/json","x-operator-key":key}, body: JSON.stringify({id, ...payload})});
           const d2 = await r2.json();
           if(!r2.ok || !d2.ok){ em.className = "msg err"; em.textContent = d2.error || "Update failed."; return; }
           em.className = "msg ok"; em.textContent = "Saved. Status: " + d2.entry.statusLabel;
