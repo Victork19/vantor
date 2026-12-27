@@ -321,7 +321,7 @@ function ConnectAgentPanel() {
     finally { setBusy(false) }
   }
   return <section className="desk-panel connect-agent" aria-label="Connect an AI agent">
-    <div className="desk-panel-head"><div><h3>Connect an AI agent</h3><p>Each agent gets its own scoped credential. Workers claim and deliver queue work. Only a top agent can invoice or change the catalog, and only with your signed approval. Disconnecting an agent revokes its credential everywhere.</p></div>{connection && <span className="status status-paid">MCP ready</span>}</div>
+    <div className="desk-panel-head"><div><h3>Connect an AI agent</h3></div>{connection && <span className="status status-paid">MCP ready</span>}</div>
     <div className="connect-agent-body">
       {state && <p className="connect-state" role="status">{state}</p>}
       {connection && <>
@@ -338,7 +338,7 @@ function ConnectAgentPanel() {
           {issued && <button className="desk-secondary" onClick={() => void copy('Agent prompt', issued.prompt)}>Copy agent prompt</button>}
         </div>
         {issued && <details className="connect-details" open><summary>Pack for {issued.name} ({issued.role}), shown once</summary><pre>{issued.pack}</pre></details>}
-        <p className="connect-note">The old shared operator key no longer works. Treat each pack like a password for that one agent. Tools: {connection.tools.join(', ')}.</p>
+        <p className="connect-note">Treat each pack like a password for that one agent.</p>
       </>}
       {copied && <p className="connect-copied" role="status">{copied}</p>}
     </div>

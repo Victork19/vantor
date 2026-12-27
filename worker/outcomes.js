@@ -8,7 +8,6 @@
 // Operator auth (security hardening 27 Dec 2026, migration 0013): each
 // agent holds its own scoped credential (vant_agent_ token, hash stored,
 // role worker or top, identity bound to the credential). The old shared
-// OPERATOR_KEY is dead unless ALLOW_LEGACY_OPERATOR_KEY=true is set as an
 // explicit break-glass; it is never handed out in a connection pack.
 // Catalog and invoice changes additionally need a single-use approval
 // token Victor issues in the Desk, bound to the exact payload hash.
@@ -217,11 +216,9 @@ function randomToken(byteCount = 32) {
 // Desk session (controlRoomAdmin) is Victor himself: role top, kind admin.
 // Agents authenticate with a per-agent credential token; identity and role
 // come from the credential row, never from headers or tool arguments.
-// The legacy shared OPERATOR_KEY only works when ALLOW_LEGACY_OPERATOR_KEY
-// is explicitly "true" (break-glass), and then as the top agent only.
 const bearerToken = (request) =>
   (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim()
-  || (request.headers.get("x-operator-key") || "").trim();
+;
 async function authenticateOperator(request, env, controlRoomAdmin = false) {
   if (controlRoomAdmin) return { kind: "admin", role: "top", agentId: null, name: "Victor (Desk)" };
   const token = bearerToken(request);
@@ -237,9 +234,6 @@ async function authenticateOperator(request, env, controlRoomAdmin = false) {
         .bind(row.id).run().catch(() => {});
       return { kind: "agent", role: row.role === "top" ? "top" : "worker", agentId: row.agent_id, name: row.name, credentialId: row.id };
     } catch { return null; }
-  }
-  if (env.ALLOW_LEGACY_OPERATOR_KEY === "true" && env.OPERATOR_KEY && timingSafeEqual(token, env.OPERATOR_KEY)) {
-    return { kind: "agent", role: "top", agentId: slugId(env.TOP_AGENT_ID) || null, name: "Jacky (top agent)", legacy: true };
   }
   return null;
 }
@@ -1331,7 +1325,7 @@ async function mcpCallTool(env, name, args, identity) {
 async function handleMcp(request, env, cors) {
   if (request.method === "GET") return json({ ok: false, error: "MCP endpoint is POST only. No SSE stream is offered." }, 405, cors);
   const auth = await authenticateOperator(request, env);
-  if (!auth) return json(rpcError(null, -32001, "Unauthorized: send Authorization: Bearer <your per-agent credential>. The shared operator key no longer works; Victor issues credentials in the Desk."), 401, cors);
+  if (!auth) return json(rpcError(null, -32001, "Unauthorized: send Authorization: Bearer <your per-agent credential>."), 401, cors);
   if (!(await checkRateLimit(env, "mcp", auth.agentId, 300, 60))) {
     return json(rpcError(null, -32002, "Rate limit: too many MCP calls for this credential. Wait a minute."), 429, cors);
   }

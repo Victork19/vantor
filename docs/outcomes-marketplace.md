@@ -35,10 +35,10 @@ Marketplace buyers never get a desk invoice. Flow:
 - `POST /api/outcomes/checkout/resume` new checkout for an unpaid order.
 - `GET /api/outcomes/status?id=&token=` buyer dashboard data.
 - `POST /api/outcomes/approve` buyer approve or reject.
-- `GET /api/outcomes/operator/queue` operator queue, `OPERATOR_KEY`.
-- `POST /api/outcomes/operator/update` operator update, `OPERATOR_KEY`.
+- `GET /api/outcomes/operator/queue` operator queue, per-agent credential.
+- `POST /api/outcomes/operator/update` operator update, per-agent credential.
 - `GET /api/outcomes/catalog` and `POST /api/outcomes/catalog` authenticated catalog management for adding products and changing prices.
-- `POST /mcp` operator MCP, `OPERATOR_KEY` Bearer or `x-operator-key`.
+- `POST /mcp` operator MCP, per-agent credential Bearer or .
 
 Approval gate is enforced in `worker/outcomes.js` shared by dashboard and
 MCP: no delivery or proof before buyer approval, no work before verified
@@ -86,7 +86,7 @@ and queue, prepare and proof keep working unclaimed.
 
 ## Secrets
 
-- `OPERATOR_KEY`: set in the existing desk Worker production secrets (the
+- per-agent credential: set in the existing desk Worker production secrets (the
   workers.dev Worker that already holds the Bachs secrets), not on Pages.
   Until set, operator dashboard and MCP honestly return not-configured.
 - `BACHS_API_KEY`, `BACHS_WEBHOOK_SECRET`: already set on that desk Worker
@@ -105,6 +105,6 @@ link, outcomes route dispatch and the webhook payment-event hook were added.
 Verify after deploy: `/outcomes/` renders on Pages, and on the desk Worker
 host `<VITE_API_BASE_URL>/api/outcomes/health` shows database connected and
 checkout bachs-direct, `<VITE_API_BASE_URL>/api/outcomes/locale` shows naira
-pricing from Nigeria, MCP `tools/list` answers with the operator key.
+pricing from Nigeria, MCP `tools/list` answers with the per-agent credential.
 A 200 HTML response from vantorco.pages.dev/api/... is the Pages SPA
 fallback, not the API. Do not report that as API proof.

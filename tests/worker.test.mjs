@@ -39,13 +39,9 @@ function makeEnv({ throughMigration = "9999" } = {}) {
     ADMIN_EMAIL: "admin@example.com",
     ADMIN_PASSWORD: "correct-horse-battery",
     SESSION_SECRET: "test-session-secret",
-    OPERATOR_KEY: "test-operator-key",
     BACHS_API_KEY: "test-bachs-key",
     BACHS_WEBHOOK_SECRET: "test-webhook-secret",
     FRONTEND_ORIGIN: "https://example.test",
-    // Pre-0013 databases have no credential table; legacy key is the
-    // break-glass path there. Full-schema envs must reject it.
-    ...(throughMigration < "0013" ? { ALLOW_LEGACY_OPERATOR_KEY: "true" } : {}),
     ASSETS: { fetch: async () => new Response("asset", { status: 404 }) },
   };
   return { env, db };
@@ -98,14 +94,14 @@ async function issueCredential(env, agentId, role = "top", name = agentId) {
       method: "POST", headers: { Cookie: await adminCookie(env) },
       body: { agent_id: agentId, name, role },
     });
-    if (res.status !== 200) return null; // pre-0013: legacy break-glass
+    assert.equal(res.status, 200, res.text);
     cache.set(key, res.json.token);
   }
   return cache.get(key);
 }
 async function agentHeaders(env, agentId = "test-agent", role = "top", name) {
   const token = await issueCredential(env, agentId, role, name || agentId);
-  return { Authorization: `Bearer ${token || "test-operator-key"}` };
+  return { Authorization: `Bearer ${token}` };
 }
 async function issueApproval(env, kind, payload, agentId) {
   const res = await call(env, "/api/approvals", {
@@ -156,28 +152,6 @@ test("login uses email and password only", async () => {
   assert.equal(ok.status, 200);
   const wrong = await call(env, "/api/auth/login", { method: "POST", body: { email: "admin@example.com", password: "wrong-password" } });
   assert.equal(wrong.status, 401);
-});
-
-test("presence and batches work before migration 0008 (lazy tables)", async () => {
-  const { env, db } = makeEnv({ throughMigration: "0007" });
-  await seedOrder(db);
-  const beat = await mcp(env, "tools/call", {
-    name: "agent_heartbeat",
-    arguments: { agent_id: "lazy-agent", agent_name: "Lazy Agent", current_order_id: "vo_abcdef0123456789" },
-  });
-  assert.equal(toolResult(beat).ok, true);
-  assert.equal(toolResult(beat).agents[0].presence, "connected");
-  const prepared = await mcp(env, "tools/call", {
-    name: "prepare_batch",
-    arguments: { id: "vo_abcdef0123456789", title: "Batch one", summary: "First batch", agent_id: "lazy-agent" },
-  });
-  assert.equal(toolResult(prepared).ok, true);
-  assert.equal(toolResult(prepared).batch.seq, 1);
-  // The Worker must not add the 0008 columns itself, or the migration
-  // would fail later on duplicate columns.
-  const columns = db.prepare("PRAGMA table_info(mcp_agents)").all().map((c) => c.name);
-  assert.ok(!columns.includes("current_order_id"));
-  assert.equal(toolResult(beat).agents[0].batchesPrepared, 0);
 });
 
 test("auth status and public health leak no admin email or config detail", async () => {
@@ -600,33 +574,6 @@ test("multi-agent claiming: claim_next splits work, conflicts 409, non-owner blo
   assert.ok(row.claimed_at);
 });
 
-test("claiming before migration 0009 degrades to 503 and work continues unclaimed", async () => {
-  const { env, db } = makeEnv({ throughMigration: "0008" });
-  await seedOrder(db);
-  const claim = await mcp(env, "tools/call", {
-    name: "claim_next", arguments: { agent_id: "early-agent", agent_name: "Early Agent" },
-  });
-  assert.equal(claim.json.result.isError, true);
-  assert.equal(toolResult(claim).httpStatus, 503);
-  assert.match(toolResult(claim).error, /migration 0009/);
-  const release = await mcp(env, "tools/call", {
-    name: "release_order", arguments: { id: "vo_abcdef0123456789", agent_id: "early-agent" },
-  });
-  assert.equal(toolResult(release).httpStatus, 503);
-  // The Worker must not add the 0009 columns itself, or the migration
-  // would fail later on duplicate columns.
-  const columns = db.prepare("PRAGMA table_info(outcome_orders)").all().map((c) => c.name);
-  assert.ok(!columns.includes("assigned_agent_id"));
-  // Queue and prepare still work, with assignment honestly null.
-  const queue = await mcp(env, "tools/call", { name: "queue_list", arguments: { agent_id: "early-agent" } });
-  assert.equal(toolResult(queue).entries[0].assignment, null);
-  const prepared = await mcp(env, "tools/call", {
-    name: "prepare_batch",
-    arguments: { id: "vo_abcdef0123456789", title: "Batch one", summary: "Pre-migration batch", agent_id: "early-agent" },
-  });
-  assert.equal(toolResult(prepared).ok, true);
-});
-
 test("MCP connection pack is admin-only and copy-ready", async () => {
   const { env } = makeEnv();
   const unauth = await call(env, "/api/mcp-connection");
@@ -881,14 +828,14 @@ test("mcp catalog gate: no evidence refuses, snapshot mismatch refuses, create u
   assert.equal(audit.every((a) => a.agent_id === "jacky-main"), true);
 });
 
-test("adversarial: legacy key dead, worker scoped, impersonation refused", async () => {
+test("adversarial: unknown credential refused, worker scoped, impersonation refused", async () => {
   const { env, db } = makeEnv();
   await seedOrder(db);
   const legacy = await call(env, "/mcp", {
     method: "POST", headers: { Authorization: "Bearer test-operator-key" },
     body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
   });
-  assert.equal(legacy.status, 401, "shared operator key must be dead by default");
+  assert.equal(legacy.status, 401, "unknown credential refused");
 
   const workerToken = await issueCredential(env, "worker-1", "worker");
   const asWorker = (name, args = {}) => call(env, "/mcp", {

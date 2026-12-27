@@ -22,7 +22,7 @@ function corsFor(request, env) {
   const origin = request.headers.get('Origin') || ''
   const headers = {
     'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-operator-key, x-vantor-desk',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-vantor-desk',
     Vary: 'Origin',
   }
   if (origin && allowed.has(origin)) {
