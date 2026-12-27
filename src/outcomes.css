@@ -438,3 +438,26 @@ h1,h2,h3,.brand,.outcome-card h3,.work-name{font-family:var(--display);letter-sp
   .outcome-step{padding:26px}
 }
 @media(prefers-reduced-motion:reduce){.demo-card,.demo-stamp{transition:none;animation:none}}
+
+/* Work loop child cards flush, never staggered: no console tilt, rows
+   share one left edge, demo inner panels stretch to equal height. */
+.hero-console{transform:none}
+.console-row:hover{transform:none}
+.demo-inner{flex:1;margin-bottom:24px}
+.demo-approve,.demo-stamp{margin-top:auto}
+.demo-reset{margin-top:auto}
+.landing-cta-wa{color:var(--ink);font-weight:700;text-decoration:underline;text-underline-offset:6px}
+.promo-field{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:end}
+.promo-field label{font:10px var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.promo-field input{display:block;width:100%;border:0;border-bottom:1px solid #aaa79e;background:transparent;padding:12px 0;font:16px var(--sans);outline:0;color:var(--ink);border-radius:0;text-transform:uppercase}
+.promo-field input:focus{border-bottom-color:var(--ink)}
+.promo-apply{padding:13px 22px}
+.promo-message{grid-column:1/-1;margin:0;padding:14px 16px;border-left:3px solid var(--ink);background:#ebe8df;font-size:15px}
+.promo-message.applied{border-color:#556f3b;background:#e6f2dd}
+.promo-message.invalid{border-color:#9a4a3a;background:#f7e8e2}
+@media(max-width:620px){.promo-field{grid-template-columns:1fr}.promo-apply{width:100%;justify-content:center}}
+
+/* Provider-cost comparison on catalog cards: same rhythm as pain block. */
+.outcome-card-alt{max-width:480px!important;margin:16px 0 0!important;padding-top:16px;border-top:1px solid rgba(23,25,23,.22);color:#3d4038!important;font-size:14px!important;line-height:1.42!important}
+.outcome-card-alt span{display:block;margin-bottom:7px;color:#556f3b;font:9px var(--mono);letter-spacing:.1em;text-transform:uppercase}
+@media(max-width:620px){.outcome-card-alt{font-size:13px!important}}

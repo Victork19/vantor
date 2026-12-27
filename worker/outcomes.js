@@ -28,15 +28,16 @@
 // USD anchor deposit. Balance is due on proof pack delivery.
 
 const OFFERS = [
-  { slug: "admissions", rank: 1, name: "Admissions Push Pilot", outcome: "Every parent enquiry answered, followed up, and pushed to a school tour.", scope: "14 days, up to 100 parent enquiries", pilotNgn: 75000, depositNgn: 37500, pilotUsd: 50, subNgn: [100000, 150000], subUsd: [99, 99], subNote: "per month in admissions season", bundle: true },
-  { slug: "fee-collection", rank: 2, name: "Fee Collection Cycle Pilot", outcome: "Fees collected and matched, without your staff chasing screenshots.", scope: "21 days, up to 200 debtors", pilotNgn: 75000, depositNgn: 37500, pilotUsd: 50, subNgn: [100000, 150000], subUsd: [99, 99], subNote: "per month in term", bundle: true },
-  { slug: "delivery-recovery", rank: 3, name: "Delivery Recovery Pilot", outcome: "Every customer updated before they call you. Failed deliveries recovered the same week.", scope: "14 days, up to 100 parcels a day", pilotNgn: 100000, depositNgn: 50000, pilotUsd: 67, subNgn: [100000, 200000], subUsd: [149, 149], subNote: "per month by parcel volume", bundle: false },
-  { slug: "document-chase", rank: 4, name: "Month End Document Chase Pilot", outcome: "Client documents in before deadline, without your team chasing.", scope: "One month end cycle, up to 30 clients", pilotNgn: 125000, depositNgn: 62500, pilotUsd: 83, subNgn: [100000, 250000], subUsd: [149, 249], subNote: "per month by client count", bundle: false },
-  { slug: "dead-list-revival", rank: 5, name: "Dead List Revival Pilot", outcome: "We wake up your old enquiries and bring back booked calls.", scope: "14 days, up to 200 old enquiries", pilotNgn: 50000, depositNgn: 25000, pilotUsd: 33, subNgn: [50000, 100000], subUsd: [49, 99], subNote: "per month for ongoing revival", bundle: false },
+  { slug: "admissions", rank: 1, name: "Admissions Push Pilot", outcome: "Every parent enquiry answered, followed up, and pushed to a school tour.", alternative: "A virtual assistant doing WhatsApp follow-up charges from \u20a6100,000 a month, and a follow-up automation build starts around \u20a6450,000. This pilot works your actual enquiry list for 14 days at a fixed \u20a675,000.", scope: "14 days, up to 100 parent enquiries", pilotNgn: 75000, depositNgn: 37500, pilotUsd: 50, subNgn: [100000, 150000], subUsd: [99, 99], subNote: "per month in admissions season", bundle: true },
+  { slug: "fee-collection", rank: 2, name: "Fee Collection Cycle Pilot", outcome: "Fees collected and matched, without your staff chasing screenshots.", alternative: "Recovery firms charge 10 to 25 percent of what they recover. On \u20a62,000,000 recovered that is \u20a6200,000 to \u20a6500,000. This pilot is a fixed \u20a675,000, and your money never passes through us.", scope: "21 days, up to 200 debtors", pilotNgn: 75000, depositNgn: 37500, pilotUsd: 50, subNgn: [100000, 150000], subUsd: [99, 99], subNote: "per month in term", bundle: true },
+  { slug: "delivery-recovery", rank: 3, name: "Delivery Recovery Pilot", outcome: "Every customer updated before they call you. Failed deliveries recovered the same week.", alternative: "Dispatch software with customer updates runs \u20a615,000 to \u20a6120,000 a month, and your team still works the exceptions by hand. This pilot works the exceptions for you at a fixed \u20a6100,000.", scope: "14 days, up to 100 parcels a day", pilotNgn: 100000, depositNgn: 50000, pilotUsd: 67, subNgn: [100000, 200000], subUsd: [149, 149], subNote: "per month by parcel volume", bundle: false },
+  { slug: "document-chase", rank: 4, name: "Month End Document Chase Pilot", outcome: "Client documents in before deadline, without your team chasing.", alternative: "Outsourced bookkeeping runs about \u20a665,000 to \u20a6300,000 a month, and clients still ignore the document requests. This pilot chases the documents in at a fixed \u20a6125,000.", scope: "One month end cycle, up to 30 clients", pilotNgn: 125000, depositNgn: 62500, pilotUsd: 83, subNgn: [100000, 250000], subUsd: [149, 249], subNote: "per month by client count", bundle: false },
+  { slug: "dead-list-revival", rank: 5, name: "Dead List Revival Pilot", outcome: "We wake up your old enquiries and bring back booked calls.", alternative: "Appointment setters charge \u20a6250,000 a month and up, or \u20a615,000 to \u20a660,000 per booked call. This pilot wakes 200 old enquiries at a fixed \u20a650,000.", scope: "14 days, up to 200 old enquiries", pilotNgn: 50000, depositNgn: 25000, pilotUsd: 33, subNgn: [50000, 100000], subUsd: [49, 99], subNote: "per month for ongoing revival", bundle: false },
 ];
 const BUNDLE = { name: "School bundle: admissions plus fee collection", pilotNgn: 125000, depositNgn: 62500, pilotUsd: 83, subNgn: [150000, 200000], subUsd: [149, 199], subNote: "per month across the year" };
 
 let catalogReady;
+let catalogReadyFor;
 const catalogPayload = (offer) => ({
   slug: offer.slug, rank: Number(offer.rank || 1), name: String(offer.name || '').slice(0, 160),
   outcome: String(offer.outcome || '').slice(0, 600), pain: String(offer.pain || '').slice(0, 1200),
@@ -46,34 +47,35 @@ const catalogPayload = (offer) => ({
   subUsd: [Math.max(0, Number(offer.subUsd?.[0] || 0)), Math.max(0, Number(offer.subUsd?.[1] || 0))],
   subNote: String(offer.subNote || '').slice(0, 160), included: Array.isArray(offer.included) ? offer.included.slice(0, 20) : [],
   notIncluded: Array.isArray(offer.notIncluded) ? offer.notIncluded.slice(0, 20) : [], proof: Array.isArray(offer.proof) ? offer.proof.slice(0, 20) : [],
-  youSupply: String(offer.youSupply || '').slice(0, 600), bundle: Boolean(offer.bundle), active: offer.active === false ? 0 : 1,
+  youSupply: String(offer.youSupply || '').slice(0, 600), alternative: String(offer.alternative || '').slice(0, 800), bundle: Boolean(offer.bundle), active: offer.active === false ? 0 : 1,
 });
 const catalogRow = (row) => ({
   slug: row.slug, rank: Number(row.rank), name: row.name, outcome: row.outcome, pain: row.pain || '', buyer: row.buyer || '', scope: row.scope || '',
   pilotNgn: Number(row.pilot_ngn), depositNgn: Number(row.deposit_ngn), pilotUsd: Number(row.pilot_usd),
   subNgn: [Number(row.sub_ngn_low), Number(row.sub_ngn_high)], subUsd: [Number(row.sub_usd_low), Number(row.sub_usd_high)], subNote: row.sub_note || '',
   included: JSON.parse(row.included_json || '[]'), notIncluded: JSON.parse(row.not_included_json || '[]'), proof: JSON.parse(row.proof_json || '[]'),
-  youSupply: row.you_supply || '', bundle: Boolean(row.bundle), active: Boolean(row.active),
+  youSupply: row.you_supply || '', alternative: row.alternative || '', bundle: Boolean(row.bundle), active: Boolean(row.active),
 });
 async function ensureCatalog(env) {
   if (!env.DB) return;
-  if (!catalogReady) {
+  if (!catalogReady || catalogReadyFor !== env.DB) {
+    catalogReadyFor = env.DB;
     catalogReady = env.DB.prepare(`CREATE TABLE IF NOT EXISTS outcome_catalog (
       slug TEXT PRIMARY KEY, rank INTEGER NOT NULL DEFAULT 1, name TEXT NOT NULL, outcome TEXT NOT NULL,
       pain TEXT NOT NULL DEFAULT '', buyer TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL DEFAULT '',
       pilot_ngn INTEGER NOT NULL DEFAULT 0, deposit_ngn INTEGER NOT NULL DEFAULT 0, pilot_usd INTEGER NOT NULL DEFAULT 0,
       sub_ngn_low INTEGER NOT NULL DEFAULT 0, sub_ngn_high INTEGER NOT NULL DEFAULT 0, sub_usd_low INTEGER NOT NULL DEFAULT 0,
       sub_usd_high INTEGER NOT NULL DEFAULT 0, sub_note TEXT NOT NULL DEFAULT '', included_json TEXT NOT NULL DEFAULT '[]',
-      not_included_json TEXT NOT NULL DEFAULT '[]', proof_json TEXT NOT NULL DEFAULT '[]', you_supply TEXT NOT NULL DEFAULT '',
+      not_included_json TEXT NOT NULL DEFAULT '[]', proof_json TEXT NOT NULL DEFAULT '[]', you_supply TEXT NOT NULL DEFAULT '', alternative TEXT NOT NULL DEFAULT '',
       bundle INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     )`).run().then(async () => {
       const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM outcome_catalog').first();
       if (Number(count?.count || 0)) return;
       const statements = OFFERS.map((offer) => { const o = catalogPayload(offer); return env.DB.prepare(`INSERT INTO outcome_catalog
-        (slug, rank, name, outcome, pain, buyer, scope, pilot_ngn, deposit_ngn, pilot_usd, sub_ngn_low, sub_ngn_high, sub_usd_low, sub_usd_high, sub_note, included_json, not_included_json, proof_json, you_supply, bundle, active)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(o.slug, o.rank, o.name, o.outcome, o.pain, o.buyer, o.scope, o.pilotNgn, o.depositNgn, o.pilotUsd, o.subNgn[0], o.subNgn[1], o.subUsd[0], o.subUsd[1], o.subNote, JSON.stringify(o.included), JSON.stringify(o.notIncluded), JSON.stringify(o.proof), o.youSupply, o.bundle ? 1 : 0, o.active); });
+        (slug, rank, name, outcome, pain, buyer, scope, pilot_ngn, deposit_ngn, pilot_usd, sub_ngn_low, sub_ngn_high, sub_usd_low, sub_usd_high, sub_note, included_json, not_included_json, proof_json, you_supply, alternative, bundle, active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(o.slug, o.rank, o.name, o.outcome, o.pain, o.buyer, o.scope, o.pilotNgn, o.depositNgn, o.pilotUsd, o.subNgn[0], o.subNgn[1], o.subUsd[0], o.subUsd[1], o.subNote, JSON.stringify(o.included), JSON.stringify(o.notIncluded), JSON.stringify(o.proof), o.youSupply, o.alternative, o.bundle ? 1 : 0, o.active); });
       if (statements.length) await env.DB.batch(statements);
-    }).catch((error) => { catalogReady = undefined; throw error; });
+    }).catch((error) => { catalogReady = undefined; catalogReadyFor = undefined; throw error; });
   }
   await catalogReady;
 }
@@ -141,7 +143,7 @@ async function pricing(request, env) {
     note: isNg
       ? "Prices in naira, as approved. Deposit is paid by direct checkout. Balance is due when your proof pack is delivered."
       : "Shown in your currency at an indicative rate. Deposit checkout charges the USD anchor; your bank converts. Balance is due when your proof pack is delivered.",
-    offers: offers.map((o) => ({ slug: o.slug, ...priceSet(o) })),
+    offers: offers.map((o) => ({ slug: o.slug, alternative: o.alternative || '', ...priceSet(o) })),
     bundle: priceSet(BUNDLE),
   };
 }
@@ -437,6 +439,7 @@ function shapeOrder(row, proof, full, batches) {
     business: row.business, role: row.role, listSize: row.list_size,
     country: row.country, currency: row.currency,
     pilotDisplay: row.pilot_display, depositDisplay: row.deposit_display,
+    promoCode: row.promo_code || null, promoDiscountMinor: Number(row.promo_discount_minor || 0),
     status: row.status, statusLabel: STATUS_LABELS[row.status] || row.status,
     paymentStatus: row.payment_status,
     preparedBatch: row.prepared_batch_json ? JSON.parse(row.prepared_batch_json) : null,
@@ -538,6 +541,64 @@ async function releaseOrder(env, id, identity) {
   return { httpStatus: 200, payload: { ok: true, released: true, assignment: null, entry: await shapedEntry(env, fresh) } };
 }
 
+
+// ---- Promo codes (migration 0011) ----
+// Guardrails: server-side only, percent capped at 50, discounted deposit
+// never below half the original deposit or the currency floor (NGN 5,000 /
+// USD 5), optional slug scope, start/expiry window, redemption cap, one
+// active redemption per email, one code per order. Invalid codes fail with
+// one generic message so the endpoint cannot be used to enumerate codes.
+const PROMO_GENERIC = "That promo code is not valid for this pilot.";
+const ngnFormat = (v) => "₦" + Number(v).toLocaleString("en-NG");
+const normalizePromo = (v) => String(v || "").trim().toUpperCase().replace(/\s+/g, "");
+async function promoTablesReady(env) {
+  try {
+    const r = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('promo_codes','promo_redemptions')").first();
+    return Number(r && r.count) === 2;
+  } catch { return false; }
+}
+function promoDiscount(promo, depositMinor, currency) {
+  const percent = Math.min(50, Math.max(0, Math.floor(Number(promo.percent_off_deposit) || 0)));
+  let discount = Math.floor(depositMinor * percent / 100);
+  if (promo.max_discount_minor != null) discount = Math.min(discount, Math.max(0, Math.floor(Number(promo.max_discount_minor))));
+  const floor = Math.max(Math.ceil(depositMinor / 2), currency === "NGN" ? 500000 : 500);
+  discount = Math.min(discount, Math.max(0, depositMinor - floor));
+  return discount;
+}
+async function evaluatePromo(env, rawCode, slug, depositMinor, currency) {
+  const code = normalizePromo(rawCode);
+  if (!code) return { ok: true, code: null, discountMinor: 0 };
+  if (!/^[A-Z0-9][A-Z0-9-]{2,31}$/.test(code)) return { ok: false, error: PROMO_GENERIC };
+  if (!(await promoTablesReady(env))) return { ok: false, error: PROMO_GENERIC };
+  const promo = await env.DB.prepare("SELECT * FROM promo_codes WHERE code = ?").bind(code).first();
+  const now = new Date().toISOString();
+  if (!promo || !promo.active) return { ok: false, error: PROMO_GENERIC };
+  if (promo.applies_slug && promo.applies_slug !== slug) return { ok: false, error: PROMO_GENERIC };
+  if (promo.starts_at && now < promo.starts_at) return { ok: false, error: PROMO_GENERIC };
+  if (promo.expires_at && now > promo.expires_at) return { ok: false, error: PROMO_GENERIC };
+  const discountMinor = promoDiscount(promo, depositMinor, currency);
+  if (discountMinor <= 0) return { ok: false, error: PROMO_GENERIC };
+  return { ok: true, code, promo, discountMinor, percent: Math.min(50, Math.floor(Number(promo.percent_off_deposit) || 0)) };
+}
+// Atomically reserve: the INSERT only lands while the redemption cap and
+// the one-active-per-email rule both hold. Returns false when a guardrail
+// blocks, so checkout creates no order at a price the code cannot honour.
+async function reservePromo(env, evaluated, orderId, email, currency) {
+  const reservedUntil = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
+  const now = new Date().toISOString();
+  const result = await env.DB.prepare(`INSERT INTO promo_redemptions
+    (id, code, order_id, email, discount_minor, currency, status, reserved_until)
+    SELECT ?, ?, ?, ?, ?, ?, 'reserved', ?
+    WHERE (? IS NULL OR (SELECT count(*) FROM promo_redemptions
+        WHERE code = ? AND (status = 'redeemed' OR (status = 'reserved' AND reserved_until > ?))) < ?)
+      AND NOT EXISTS (SELECT 1 FROM promo_redemptions
+        WHERE code = ? AND email = ? AND (status = 'redeemed' OR (status = 'reserved' AND reserved_until > ?)))`)
+    .bind("pr_" + randomHex(10), evaluated.code, orderId, email, evaluated.discountMinor, currency, reservedUntil,
+      evaluated.promo.max_redemptions, evaluated.code, now, evaluated.promo.max_redemptions,
+      evaluated.code, email, now).run();
+  return Number(result?.meta?.changes || 0) === 1;
+}
+
 // Direct Bachs checkout for the deposit. Same provider contract the desk
 // already uses: POST /v1/checkout-sessions with pricing, customer,
 // reference, metadata, success and cancel urls.
@@ -581,6 +642,10 @@ export async function outcomesPaymentEvent(env, body, event) {
       && event.currency === order.checkout_currency) {
       await env.DB.prepare("UPDATE outcome_orders SET payment_status = 'Successful', status = 'queued', paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND payment_status != 'Successful'")
         .bind(order.id).run();
+      try {
+        await env.DB.prepare("UPDATE promo_redemptions SET status = 'redeemed', redeemed_at = CURRENT_TIMESTAMP WHERE order_id = ? AND status = 'reserved'")
+          .bind(order.id).run();
+      } catch { /* promo tables pre-0011; payment state above is authoritative */ }
     }
     if (body.type === "collection.failed") {
       await env.DB.prepare("UPDATE outcome_orders SET payment_status = 'Failed', status = 'payment_failed', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND payment_status = 'Pending'")
@@ -804,6 +869,105 @@ async function createInvoiceMcp(env, args, identity) {
   return shape({ id: invoiceId, invoice_number: number, status: "Issued", currency, total_minor: total }, rawToken);
 }
 
+
+// ---- MCP catalog management: top-agent only, Victor approval evidence gate ----
+// Create/update/archive/delete outcomes. Nothing changes without
+// victor_approved_exact_change true plus approval_evidence (Victor's words,
+// verbatim). Update/archive/delete also require expected_name and
+// expected_pilot_ngn matching the live row, so a stale view refuses instead
+// of overwriting. Delete refuses while orders reference the slug; archive
+// (active = 0) is the reversible path. Every accepted change is audit-logged
+// with agent, action, evidence hash and before/after snapshots.
+async function ensureCatalogAudit(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS catalog_audit (
+    id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, action TEXT NOT NULL, slug TEXT NOT NULL,
+    evidence_hash TEXT NOT NULL, before_json TEXT, after_json TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`).run();
+}
+async function catalogHasAlternative(env) {
+  const info = await env.DB.prepare("PRAGMA table_info(outcome_catalog)").all();
+  return (info.results || []).some((c) => c.name === "alternative");
+}
+function catalogGate(args) {
+  if (args.victor_approved_exact_change !== true) return "Refused: victor_approved_exact_change must be true. Catalog changes need Victor's approval of the exact change. Nothing was changed.";
+  const ev = String(args.approval_evidence || "").trim();
+  if (ev.length < 20) return "Refused: approval_evidence must quote Victor's approval of this exact change (at least 20 characters). Nothing was changed.";
+  return null;
+}
+async function catalogAudit(env, identity, action, slug, evidence, before, after) {
+  await ensureCatalogAudit(env);
+  await env.DB.prepare("INSERT INTO catalog_audit (id, agent_id, action, slug, evidence_hash, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind("cat_" + randomHex(10), identity.id, action, slug, await sha256Hex(evidence),
+      before ? JSON.stringify(before) : null, after ? JSON.stringify(after) : null).run();
+}
+async function catalogRowBySlug(env, slug) {
+  await ensureCatalog(env);
+  const row = await env.DB.prepare("SELECT * FROM outcome_catalog WHERE slug = ?").bind(slug).first();
+  return row ? catalogRow(row) : null;
+}
+function catalogSnapshotCheck(current, args) {
+  if (!current) return "Refused: no outcome with that slug exists. Nothing was changed.";
+  if (String(args.expected_name || "") !== current.name || Number(args.expected_pilot_ngn) !== current.pilotNgn)
+    return `Refused: expected snapshot does not match the live row (live name "${current.name}", pilotNgn ${current.pilotNgn}). Re-read with catalog_list and get Victor's approval for the exact current values. Nothing was changed.`;
+  return null;
+}
+async function catalogWrite(env, offer) {
+  const o = catalogPayload(offer);
+  const hasAlt = await catalogHasAlternative(env);
+  const cols = ["slug","rank","name","outcome","pain","buyer","scope","pilot_ngn","deposit_ngn","pilot_usd","sub_ngn_low","sub_ngn_high","sub_usd_low","sub_usd_high","sub_note","included_json","not_included_json","proof_json","you_supply",...(hasAlt ? ["alternative"] : []),"bundle","active"];
+  const vals = [o.slug,o.rank,o.name,o.outcome,o.pain,o.buyer,o.scope,o.pilotNgn,o.depositNgn,o.pilotUsd,o.subNgn[0],o.subNgn[1],o.subUsd[0],o.subUsd[1],o.subNote,JSON.stringify(o.included),JSON.stringify(o.notIncluded),JSON.stringify(o.proof),o.youSupply,...(hasAlt ? [o.alternative] : []),o.bundle ? 1 : 0,o.active];
+  await env.DB.prepare(`INSERT INTO outcome_catalog (${cols.join(", ")}, updated_at) VALUES (${cols.map(() => "?").join(", ")}, CURRENT_TIMESTAMP)
+    ON CONFLICT(slug) DO UPDATE SET ${cols.slice(1).map((c) => `${c} = excluded.${c}`).join(", ")}, updated_at = CURRENT_TIMESTAMP`).bind(...vals).run();
+  return catalogRowBySlug(env, o.slug);
+}
+async function catalogMcp(env, name, args, identity) {
+  if (name === "catalog_list") {
+    const offers = await catalogOffers(env, true);
+    return { ok: true, count: offers.length, offers };
+  }
+  const gate = catalogGate(args);
+  if (gate) return { ok: false, error: gate };
+  const slug = String(args.slug || "").trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9-]{2,63}$/.test(slug)) return { ok: false, error: "Refused: slug must be 3 to 64 chars, lowercase letters, numbers and hyphens. Nothing was changed." };
+  const evidence = String(args.approval_evidence).trim();
+  if (name === "catalog_create") {
+    const existing = await catalogRowBySlug(env, slug);
+    if (existing) return { ok: false, error: `Refused: slug "${slug}" already exists (${existing.name}). Use catalog_update with an expected snapshot. Nothing was changed.` };
+    const offer = args.offer || {};
+    if (!String(offer.name || "").trim() || !String(offer.outcome || "").trim()) return { ok: false, error: "Refused: offer.name and offer.outcome are required. Nothing was changed." };
+    if (!(Number(offer.pilotNgn) > 0) || Number(offer.depositNgn) < 0 || Number(offer.depositNgn) > Number(offer.pilotNgn))
+      return { ok: false, error: "Refused: pilotNgn must be positive and depositNgn between 0 and pilotNgn. Nothing was changed." };
+    const after = await catalogWrite(env, { ...offer, slug });
+    await catalogAudit(env, identity, "create", slug, evidence, null, after);
+    return { ok: true, action: "created", offer: after };
+  }
+  const current = await catalogRowBySlug(env, slug);
+  const snap = catalogSnapshotCheck(current, args);
+  if (snap) return { ok: false, error: snap };
+  if (name === "catalog_update") {
+    const patch = args.patch || {};
+    const merged = { ...current, ...patch, slug };
+    if (!(Number(merged.pilotNgn) > 0) || Number(merged.depositNgn) < 0 || Number(merged.depositNgn) > Number(merged.pilotNgn))
+      return { ok: false, error: "Refused: pilotNgn must be positive and depositNgn between 0 and pilotNgn. Nothing was changed." };
+    const after = await catalogWrite(env, merged);
+    await catalogAudit(env, identity, "update", slug, evidence, current, after);
+    return { ok: true, action: "updated", before: current, offer: after };
+  }
+  if (name === "catalog_archive") {
+    const after = await catalogWrite(env, { ...current, active: false });
+    await catalogAudit(env, identity, "archive", slug, evidence, current, after);
+    return { ok: true, action: "archived", offer: after, note: "Hidden from the public catalog. Restore with catalog_update patch {active:true} under a fresh approval." };
+  }
+  if (name === "catalog_delete") {
+    const orders = await env.DB.prepare("SELECT count(*) AS count FROM outcome_orders WHERE slug = ?").bind(slug).first().catch(() => ({ count: 0 }));
+    if (Number(orders?.count || 0) > 0) return { ok: false, error: `Refused: ${orders.count} order(s) reference "${slug}". Hard delete would orphan buyer history. Use catalog_archive instead. Nothing was changed.` };
+    await env.DB.prepare("DELETE FROM outcome_catalog WHERE slug = ?").bind(slug).run();
+    await catalogAudit(env, identity, "delete", slug, evidence, current, null);
+    return { ok: true, action: "deleted", slug, before: current };
+  }
+  return { ok: false, error: "Unknown catalog tool." };
+}
+
 // ---- MCP (remote HTTP JSON-RPC) ----
 const MCP_TOOLS = [
   { name: "list_outcomes", description: "List the five outcome pilots with approved prices.", inputSchema: { type: "object", properties: {} } },
@@ -817,6 +981,11 @@ const MCP_TOOLS = [
   { name: "set_status", description: "Move an order to agent_working or needs_info, with a note the buyer can see.", inputSchema: { type: "object", properties: { id: { type: "string" }, status: { type: "string", enum: ["agent_working", "needs_info"] }, note: { type: "string" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id", "status"] } },
   { name: "agent_heartbeat", description: "Presence heartbeat. Call every few minutes while working so the operator desk shows you connected, with your current order and batch. Report cumulative tokens_spent_total (and input/output totals when known) so the desk shows token spend per agent; never estimate tokens you cannot read. Connected means seen in the last 5 minutes, idle to 30, then offline. Pass the same agent_id on every call for a durable named presence.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" }, current_order_id: { type: "string" }, current_batch_title: { type: "string" }, current_batch_status: { type: "string" }, tokens_spent_total: { type: "number" }, input_tokens_total: { type: "number" }, output_tokens_total: { type: "number" } } } },
   { name: "create_invoice", description: "Create a payable client invoice for direct WhatsApp outreach and return the public payment link plus a ready wa.me send link. Approval gate: nothing is created until the buyer has agreed the exact amount and exact terms. You must pass buyer_agreed_exact_amount_and_terms true, agreement_evidence (for example the buyer WhatsApp reply), terms verbatim, and expected_total_minor exactly equal to the items total. Any mismatch refuses and creates nothing. Payment counts only on verified Bachs webhook.", inputSchema: { type: "object", properties: { client_name: { type: "string" }, client_email: { type: "string" }, client_whatsapp: { type: "string", description: "International format, for example +2348012345678" }, title: { type: "string" }, description: { type: "string" }, currency: { type: "string", enum: ["NGN", "USD"] }, items: { type: "array", items: { type: "object", properties: { name: { type: "string" }, description: { type: "string" }, quantity: { type: "number" }, unit_price_minor: { type: "number", description: "Exact unit price in kobo or cents" } }, required: ["name", "unit_price_minor"] } }, amount_minor: { type: "number", description: "Single line shortcut instead of items, exact total in minor units" }, item_name: { type: "string" }, discount_minor: { type: "number" }, tax_minor: { type: "number" }, charges_minor: { type: "number" }, expected_total_minor: { type: "number", description: "Exact total the buyer agreed, in minor units. Must equal the computed total." }, terms: { type: "string", description: "Exact agreed terms: what is delivered, deposit or full payment, balance timing" }, buyer_agreed_exact_amount_and_terms: { type: "boolean" }, agreement_evidence: { type: "string", description: "Evidence the buyer agreed, for example their WhatsApp reply with time" }, issue_date: { type: "string" }, due_date: { type: "string" }, idempotency_key: { type: "string", description: "Repeat calls with the same key return the first invoice instead of creating a duplicate" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["client_name", "expected_total_minor", "terms", "buyer_agreed_exact_amount_and_terms", "agreement_evidence"] } },
+  { name: "catalog_list", description: "List every catalog outcome including archived ones, with full copy and prices. Read this before any catalog change so the expected snapshot is exact.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" } } } },
+  { name: "catalog_create", description: "Create a new outcome in the public catalog. Approval gate: Victor must have approved the exact outcome and price; pass victor_approved_exact_change true and approval_evidence quoting him. Refuses if the slug exists. Audit-logged.", inputSchema: { type: "object", properties: { slug: { type: "string" }, offer: { type: "object", description: "name, outcome, alternative, pain, buyer, scope, pilotNgn, depositNgn, pilotUsd, subNgn [low, high], subUsd [low, high], subNote, included[], notIncluded[], proof[], youSupply, rank, bundle, active" }, victor_approved_exact_change: { type: "boolean", description: "True only when Victor approved this exact change" }, approval_evidence: { type: "string", description: "Victor approval quoted verbatim, at least 20 characters" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["slug", "offer", "victor_approved_exact_change", "approval_evidence"] } },
+  { name: "catalog_update", description: "Update an outcome (copy, price, scope, active). Approval gate plus expected snapshot: expected_name and expected_pilot_ngn must match the live row or nothing changes. Audit-logged with before/after.", inputSchema: { type: "object", properties: { slug: { type: "string" }, expected_name: { type: "string", description: "Exact current name from catalog_list; mismatch refuses" }, expected_pilot_ngn: { type: "number", description: "Exact current pilot price in naira; mismatch refuses" }, patch: { type: "object", description: "Fields to change, same shape as catalog_create offer" }, victor_approved_exact_change: { type: "boolean", description: "True only when Victor approved this exact change" }, approval_evidence: { type: "string", description: "Victor approval quoted verbatim, at least 20 characters" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["slug", "expected_name", "expected_pilot_ngn", "patch", "victor_approved_exact_change", "approval_evidence"] } },
+  { name: "catalog_archive", description: "Archive an outcome: hidden from the public catalog, reversible. Approval gate plus expected snapshot required. Prefer this over delete. Audit-logged.", inputSchema: { type: "object", properties: { slug: { type: "string" }, expected_name: { type: "string", description: "Exact current name from catalog_list; mismatch refuses" }, expected_pilot_ngn: { type: "number", description: "Exact current pilot price in naira; mismatch refuses" }, victor_approved_exact_change: { type: "boolean", description: "True only when Victor approved this exact change" }, approval_evidence: { type: "string", description: "Victor approval quoted verbatim, at least 20 characters" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["slug", "expected_name", "expected_pilot_ngn", "victor_approved_exact_change", "approval_evidence"] } },
+  { name: "catalog_delete", description: "Hard-delete an outcome. Approval gate plus expected snapshot required. Refuses while any order references the slug; archive instead. Audit-logged.", inputSchema: { type: "object", properties: { slug: { type: "string" }, expected_name: { type: "string", description: "Exact current name from catalog_list; mismatch refuses" }, expected_pilot_ngn: { type: "number", description: "Exact current pilot price in naira; mismatch refuses" }, victor_approved_exact_change: { type: "boolean", description: "True only when Victor approved this exact change" }, approval_evidence: { type: "string", description: "Victor approval quoted verbatim, at least 20 characters" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["slug", "expected_name", "expected_pilot_ngn", "victor_approved_exact_change", "approval_evidence"] } },
   { name: "agents_list", description: "List MCP agents seen by this Worker: connected count, presence (connected/idle/offline), last seen, current order, batch and claimed order ids per agent.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" } } } },
 ];
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
@@ -878,6 +1047,11 @@ async function mcpCallTool(env, name, args, identity) {
   if (name === "create_invoice") {
     const r = await createInvoiceMcp(env, args, identity);
     await heartbeat(env, identity, "tools/call:create_invoice", { batchTitle: r.created ? `Invoice ${r.invoice_number}` : "Invoice refused by gate", batchStatus: r.ok ? "invoice_issued" : "invoice_refused" });
+    return mcpResult(r, !r.ok);
+  }
+  if (name.startsWith("catalog_")) {
+    const r = await catalogMcp(env, name, args, identity);
+    await heartbeat(env, identity, `tools/call:${name}`, { batchTitle: r.ok ? `Catalog ${r.action || "listed"} ${args.slug || ""}`.trim() : "Catalog change refused by gate", batchStatus: r.ok ? "catalog_changed" : "catalog_refused" });
     return mcpResult(r, !r.ok);
   }
   if (name === "set_status") {
@@ -965,6 +1139,59 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       return json({ ok: true, currency: p.currency, note: p.note, bundle: { ...BUNDLE, ...p.bundle }, offers: offers.map((o, i) => ({ ...o, ...p.offers[i] })) }, 200, cors);
     }
 
+    if (path === "/api/outcomes/promo/validate" && request.method === "POST") {
+      if (!env.DB) return json({ ok: false, error: PROMO_GENERIC }, 503, cors);
+      const body = await request.json().catch(() => ({}));
+      const offers = await catalogOffers(env);
+      const offer = offers.find((o) => o.slug === body.slug);
+      const bundle = body.slug === "school-bundle";
+      if (!offer && !bundle) return json({ ok: false, error: PROMO_GENERIC }, 400, cors);
+      const chosen = bundle ? BUNDLE : offer;
+      const p = await pricing(request, env);
+      const isNg = p.country === "NG";
+      const currency = isNg ? "NGN" : "USD";
+      const depositMinor = isNg ? chosen.depositNgn * 100 : Math.round((chosen.pilotUsd / 2) * 100);
+      const evaluated = await evaluatePromo(env, body.promoCode, body.slug, depositMinor, currency);
+      if (!evaluated.ok || !evaluated.code) return json({ ok: false, error: PROMO_GENERIC }, 400, cors);
+      const discounted = depositMinor - evaluated.discountMinor;
+      return json({ ok: true, promoCode: evaluated.code, percent: evaluated.percent,
+        discountMinor: evaluated.discountMinor, currency,
+        depositDisplay: currency === "NGN" ? ngnFormat(discounted / 100) : "$" + (discounted / 100).toFixed(2),
+        discountDisplay: currency === "NGN" ? ngnFormat(evaluated.discountMinor / 100) : "$" + (evaluated.discountMinor / 100).toFixed(2) }, 200, cors);
+    }
+
+    if (path === "/api/outcomes/promo" && (request.method === "GET" || request.method === "POST")) {
+      const auth = operatorAuth(request, env, controlRoomAdmin);
+      if (auth === "unconfigured") return json({ ok: false, error: "Operator dashboard is not configured yet." }, 503, cors);
+      if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
+      if (!env.DB || !(await promoTablesReady(env))) return json({ ok: false, error: "Promo tables are not migrated yet (0011)." }, 503, cors);
+      if (request.method === "GET") {
+        const rows = await env.DB.prepare(`SELECT c.*, (SELECT count(*) FROM promo_redemptions r WHERE r.code = c.code AND r.status = 'redeemed') AS redeemed,
+          (SELECT count(*) FROM promo_redemptions r WHERE r.code = c.code AND r.status = 'reserved' AND r.reserved_until > ?) AS reserved
+          FROM promo_codes c ORDER BY c.created_at DESC`).bind(new Date().toISOString()).all();
+        return json({ ok: true, promos: rows.results || [] }, 200, cors);
+      }
+      const body = await request.json().catch(() => ({}));
+      const code = normalizePromo(body.code);
+      const percent = Math.floor(Number(body.percentOffDeposit));
+      if (!/^[A-Z0-9][A-Z0-9-]{2,31}$/.test(code)) return json({ ok: false, error: "Code must be 3 to 32 characters: letters, numbers, hyphens." }, 400, cors);
+      if (!Number.isInteger(percent) || percent < 1 || percent > 50) return json({ ok: false, error: "Percent off deposit must be a whole number from 1 to 50. The cap is a guardrail, not a suggestion." }, 400, cors);
+      const maxRedemptions = body.maxRedemptions == null ? null : Math.floor(Number(body.maxRedemptions));
+      if (maxRedemptions !== null && (!Number.isInteger(maxRedemptions) || maxRedemptions < 1)) return json({ ok: false, error: "Max redemptions must be a positive whole number or empty." }, 400, cors);
+      const expiresAt = body.expiresAt ? new Date(body.expiresAt).toISOString() : null;
+      if (body.expiresAt && Number.isNaN(Date.parse(body.expiresAt))) return json({ ok: false, error: "Expiry date is not readable." }, 400, cors);
+      if (expiresAt && expiresAt <= new Date().toISOString()) return json({ ok: false, error: "Expiry must be in the future." }, 400, cors);
+      const appliesSlug = body.appliesSlug ? String(body.appliesSlug).slice(0, 64) : null;
+      await env.DB.prepare(`INSERT INTO promo_codes (code, percent_off_deposit, max_discount_minor, applies_slug, expires_at, max_redemptions, active, note)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+        ON CONFLICT(code) DO UPDATE SET percent_off_deposit = excluded.percent_off_deposit,
+          max_discount_minor = excluded.max_discount_minor, applies_slug = excluded.applies_slug,
+          expires_at = excluded.expires_at, max_redemptions = excluded.max_redemptions, active = 1, note = excluded.note`)
+        .bind(code, percent, body.maxDiscountMinor == null ? null : Math.max(0, Math.floor(Number(body.maxDiscountMinor))),
+          appliesSlug, expiresAt, maxRedemptions, String(body.note || "").slice(0, 200)).run();
+      return json({ ok: true, promoCode: code, percent, maxRedemptions, expiresAt, appliesSlug }, 200, cors);
+    }
+
     if (path === "/api/outcomes/checkout" && request.method === "POST") {
       if (!env.DB) return json({ ok: false, error: "Database binding is missing. Nothing was stored." }, 503, cors);
       const body = await request.json().catch(() => ({}));
@@ -986,23 +1213,47 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       const priced = bundle ? p.bundle : p.offers[offers.indexOf(offer)];
       const isNg = p.country === "NG";
       const checkoutCurrency = isNg ? "NGN" : "USD";
-      const depositMinor = isNg ? chosen.depositNgn * 100 : Math.round((chosen.pilotUsd / 2) * 100);
+      const depositBeforePromoMinor = isNg ? chosen.depositNgn * 100 : Math.round((chosen.pilotUsd / 2) * 100);
+      const evaluated = await evaluatePromo(env, body.promoCode, body.slug, depositBeforePromoMinor, checkoutCurrency);
+      if (!evaluated.ok) return json({ ok: false, error: evaluated.error }, 400, cors);
+      const depositMinor = depositBeforePromoMinor - evaluated.discountMinor;
+      const depositDisplay = evaluated.code
+        ? (checkoutCurrency === "NGN" ? ngnFormat(depositMinor / 100) : "$" + (depositMinor / 100).toFixed(2))
+        : priced.depositDisplay;
       const id = "vo_" + randomHex(12);
       const statusToken = randomToken(32);
-      await env.DB.prepare(`INSERT INTO outcome_orders
-        (id, slug, offer_name, name, email, business, role, list_size, details, country, currency,
-         pilot_display, deposit_display, deposit_minor, checkout_currency, status, payment_status, token_hash)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'awaiting_payment', 'Unpaid', ?)`)
-        .bind(id, body.slug, chosen.name, name, email, business,
-          String(body.role || "").slice(0, 120), String(body.listSize || "").slice(0, 80), details,
-          p.country, p.currency, priced.pilotDisplay, priced.depositDisplay,
-          depositMinor, checkoutCurrency, await sha256Hex(statusToken)).run();
+      if (evaluated.code && !(await reservePromo(env, evaluated, id, email, checkoutCurrency))) {
+        return json({ ok: false, error: PROMO_GENERIC }, 400, cors);
+      }
+      const promoReady = evaluated.code ? true : await promoTablesReady(env);
+      if (promoReady) {
+        await env.DB.prepare(`INSERT INTO outcome_orders
+          (id, slug, offer_name, name, email, business, role, list_size, details, country, currency,
+           pilot_display, deposit_display, deposit_minor, checkout_currency, status, payment_status, token_hash,
+           promo_code, promo_discount_minor, deposit_before_promo_minor)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'awaiting_payment', 'Unpaid', ?, ?, ?, ?)`)
+          .bind(id, body.slug, chosen.name, name, email, business,
+            String(body.role || "").slice(0, 120), String(body.listSize || "").slice(0, 80), details,
+            p.country, p.currency, priced.pilotDisplay, depositDisplay,
+            depositMinor, checkoutCurrency, await sha256Hex(statusToken),
+            evaluated.code, evaluated.discountMinor, depositBeforePromoMinor).run();
+      } else {
+        await env.DB.prepare(`INSERT INTO outcome_orders
+          (id, slug, offer_name, name, email, business, role, list_size, details, country, currency,
+           pilot_display, deposit_display, deposit_minor, checkout_currency, status, payment_status, token_hash)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'awaiting_payment', 'Unpaid', ?)`)
+          .bind(id, body.slug, chosen.name, name, email, business,
+            String(body.role || "").slice(0, 120), String(body.listSize || "").slice(0, 80), details,
+            p.country, p.currency, priced.pilotDisplay, depositDisplay,
+            depositMinor, checkoutCurrency, await sha256Hex(statusToken)).run();
+      }
       const order = await getOrder(env, id);
       const checkout = await createCheckout(env, order, origin, statusToken);
       return json({
         ok: true, stored: true, id, statusToken,
         status: "awaiting_payment", statusLabel: STATUS_LABELS.awaiting_payment,
-        pilotDisplay: priced.pilotDisplay, depositDisplay: priced.depositDisplay,
+        pilotDisplay: priced.pilotDisplay, depositDisplay,
+        promoCode: evaluated.code, promoDiscountMinor: evaluated.discountMinor,
         checkout_url: checkout.checkout_url || null,
         checkout_error: checkout.error || null,
         next: checkout.checkout_url
@@ -1072,7 +1323,7 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
         (slug, rank, name, outcome, pain, buyer, scope, pilot_ngn, deposit_ngn, pilot_usd, sub_ngn_low, sub_ngn_high, sub_usd_low, sub_usd_high, sub_note, included_json, not_included_json, proof_json, you_supply, bundle, active, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(slug) DO UPDATE SET rank=excluded.rank, name=excluded.name, outcome=excluded.outcome, pain=excluded.pain, buyer=excluded.buyer, scope=excluded.scope, pilot_ngn=excluded.pilot_ngn, deposit_ngn=excluded.deposit_ngn, pilot_usd=excluded.pilot_usd, sub_ngn_low=excluded.sub_ngn_low, sub_ngn_high=excluded.sub_ngn_high, sub_usd_low=excluded.sub_usd_low, sub_usd_high=excluded.sub_usd_high, sub_note=excluded.sub_note, included_json=excluded.included_json, not_included_json=excluded.not_included_json, proof_json=excluded.proof_json, you_supply=excluded.you_supply, bundle=excluded.bundle, active=excluded.active, updated_at=CURRENT_TIMESTAMP`)
-        .bind(o.slug, o.rank, o.name, o.outcome, o.pain, o.buyer, o.scope, o.pilotNgn, o.depositNgn, o.pilotUsd, o.subNgn[0], o.subNgn[1], o.subUsd[0], o.subUsd[1], o.subNote, JSON.stringify(o.included), JSON.stringify(o.notIncluded), JSON.stringify(o.proof), o.youSupply, o.bundle ? 1 : 0, o.active).run();
+        .bind(o.slug, o.rank, o.name, o.outcome, o.pain, o.buyer, o.scope, o.pilotNgn, o.depositNgn, o.pilotUsd, o.subNgn[0], o.subNgn[1], o.subUsd[0], o.subUsd[1], o.subNote, JSON.stringify(o.included), JSON.stringify(o.notIncluded), JSON.stringify(o.proof), o.youSupply, o.alternative, o.bundle ? 1 : 0, o.active).run();
       return json({ ok: true, offer: o }, 200, cors);
     }
 

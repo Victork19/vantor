@@ -690,3 +690,97 @@ test("mcp create_invoice approval gate, exact amount, link and whatsapp return",
   const list = await mcp(env, "tools/list", {});
   assert.ok(list.json.result.tools.some((t) => t.name === "create_invoice"));
 });
+
+test("promo guardrails: operator-only create, 50 percent cap, generic invalid, discounted checkout, per-email and cap limits", async () => {
+  const { env, db } = makeEnv();
+  const ng = { "cf-ipcountry": "NG" };
+  // No auth: cannot create.
+  let r = await call(env, "/api/outcomes/promo", { method: "POST", body: { code: "TEST20", percentOffDeposit: 20 } });
+  assert.equal(r.status, 401);
+  // Over the 50 percent cap: refused even for the operator.
+  r = await call(env, "/api/outcomes/promo", { method: "POST", headers: { "x-operator-key": "test-operator-key" }, body: { code: "TEST90", percentOffDeposit: 90 } });
+  assert.equal(r.status, 400);
+  // Valid code, max 1 redemption.
+  r = await call(env, "/api/outcomes/promo", { method: "POST", headers: { "x-operator-key": "test-operator-key" }, body: { code: "TEST20", percentOffDeposit: 20, maxRedemptions: 1 } });
+  assert.equal(r.json.ok, true);
+  // Validate: 20 percent off the ₦37,500 admissions deposit = ₦7,500 off.
+  r = await call(env, "/api/outcomes/promo/validate", { method: "POST", headers: ng, body: { slug: "admissions", promoCode: "test20" } });
+  assert.equal(r.json.ok, true);
+  assert.equal(r.json.discountMinor, 750000);
+  assert.equal(r.json.depositDisplay, "₦30,000");
+  // Unknown code and slug-scoped mismatch give the same generic answer.
+  const bad = await call(env, "/api/outcomes/promo/validate", { method: "POST", headers: ng, body: { slug: "admissions", promoCode: "NOPE99" } });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.error, "That promo code is not valid for this pilot.");
+  // Checkout stores the discounted deposit and reserves the code.
+  const checkout = (email) => call(env, "/api/outcomes/checkout", { method: "POST", headers: ng, body: {
+    slug: "admissions", name: "Buyer One", email, business: "Buyer School", consent: true,
+    details: "We hold about 80 parent enquiries and follow up by hand today.", promoCode: "TEST20" } });
+  r = await checkout("buyer@example.com");
+  assert.equal(r.json.ok, true);
+  assert.equal(r.json.promoDiscountMinor, 750000);
+  const order = db.prepare("SELECT deposit_minor, deposit_before_promo_minor, promo_code FROM outcome_orders WHERE id = ?").get(r.json.id);
+  assert.equal(order.deposit_minor, 3000000);
+  assert.equal(order.deposit_before_promo_minor, 3750000);
+  assert.equal(order.promo_code, "TEST20");
+  // Cap reached: a second buyer cannot redeem the same code.
+  r = await checkout("other@example.com");
+  assert.equal(r.status, 400);
+  assert.equal(r.json.error, "That promo code is not valid for this pilot.");
+});
+
+test("mcp catalog gate: no evidence refuses, snapshot mismatch refuses, create update archive delete audit-logged", async () => {
+  const { env, db } = makeEnv();
+  const tool = async (name, args) => toolResult(await mcp(env, "tools/call", { name, arguments: { agent_id: "jacky-main", ...args } }));
+  const evidence = "Victor 27 Dec voice: based on my approvals Jacky should delete current outcomes and add new ones through MCP.";
+  // Seeded catalog lists with the provider-cost comparison.
+  let r = await tool("catalog_list", {});
+  assert.equal(r.ok, true);
+  assert.equal(r.count, 5);
+  assert.match(r.offers.find((o) => o.slug === "fee-collection").alternative, /10 to 25 percent/);
+  // No approval: refused, nothing created.
+  r = await tool("catalog_create", { slug: "test-outcome", offer: { name: "Test", outcome: "Test outcome", pilotNgn: 10000, depositNgn: 5000 } });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /victor_approved_exact_change/);
+  // Approved create works and is audit-logged.
+  r = await tool("catalog_create", { slug: "test-outcome", victor_approved_exact_change: true, approval_evidence: evidence,
+    offer: { name: "Test Outcome Pilot", outcome: "A test outcome.", pilotNgn: 10000, depositNgn: 5000, pilotUsd: 7, rank: 9 } });
+  assert.equal(r.ok, true);
+  assert.equal(r.action, "created");
+  // Duplicate slug refused.
+  r = await tool("catalog_create", { slug: "test-outcome", victor_approved_exact_change: true, approval_evidence: evidence,
+    offer: { name: "Again", outcome: "Again.", pilotNgn: 10000, depositNgn: 5000 } });
+  assert.equal(r.ok, false);
+  // Snapshot mismatch refuses and changes nothing.
+  r = await tool("catalog_update", { slug: "test-outcome", expected_name: "Wrong Name", expected_pilot_ngn: 10000,
+    patch: { pilotNgn: 12000 }, victor_approved_exact_change: true, approval_evidence: evidence });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /does not match/);
+  assert.equal(db.prepare("SELECT pilot_ngn FROM outcome_catalog WHERE slug = 'test-outcome'").get().pilot_ngn, 10000);
+  // Exact snapshot updates.
+  r = await tool("catalog_update", { slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 10000,
+    patch: { pilotNgn: 12000, depositNgn: 6000 }, victor_approved_exact_change: true, approval_evidence: evidence });
+  assert.equal(r.ok, true);
+  assert.equal(r.offer.pilotNgn, 12000);
+  // Archive hides it from the public offers endpoint.
+  r = await tool("catalog_archive", { slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 12000,
+    victor_approved_exact_change: true, approval_evidence: evidence });
+  assert.equal(r.ok, true);
+  const pub = await call(env, "/api/outcomes/offers", { headers: { "cf-ipcountry": "NG" } });
+  assert.equal(pub.json.offers.some((o) => o.slug === "test-outcome"), false);
+  assert.match(pub.json.offers.find((o) => o.slug === "admissions").alternative, /virtual assistant/i);
+  // Delete refused while an order references the slug.
+  await seedOrder(db, { id: "vo_catalogorder00001", slug: "test-outcome" });
+  r = await tool("catalog_delete", { slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 12000,
+    victor_approved_exact_change: true, approval_evidence: evidence });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /catalog_archive/);
+  db.prepare("DELETE FROM outcome_orders WHERE slug = 'test-outcome'").run();
+  r = await tool("catalog_delete", { slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 12000,
+    victor_approved_exact_change: true, approval_evidence: evidence });
+  assert.equal(r.ok, true);
+  assert.equal(r.action, "deleted");
+  const audit = db.prepare("SELECT action, agent_id FROM catalog_audit ORDER BY created_at, rowid").all();
+  assert.deepEqual(audit.map((a) => a.action), ["create", "update", "archive", "delete"]);
+  assert.equal(audit.every((a) => a.agent_id === "jacky-main"), true);
+});
