@@ -1,4 +1,5 @@
-// The VantorCo logo asset, extracted from the desk exactly as it renders
-// there: ink tile, straight descending bars, acid third bar. One asset file
-// for landing, outcomes, desk, invoice, footer and favicon. Do not redraw.
+// The VantorCo logo asset: three skewed slashes, descending heights,
+// first slash greenish acid, on paper tile. Source commit 5f2628b,
+// restored after network-bar overwrite. One asset for landing, outcomes,
+// desk, invoice, footer and favicon. Do not redraw.
 export const Mark = () => <img className="mark" src="/logo.svg" alt="" aria-hidden="true" width={44} height={44} />
