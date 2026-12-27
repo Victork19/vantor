@@ -444,7 +444,7 @@ async function heartbeat(env, identity, method, current = {}) {
 // Statuses claim_next hands out: paid orders with work an agent can do
 // now. awaiting_approval and needs_info wait on the buyer, so they are
 // claimable explicitly with claim_order but never handed out as "next".
-const CLAIM_NEXT_STATUSES = ["queued", "agent_working", "approved", "in_delivery", "rejected_by_user", "proof_ready"];
+const CLAIM_NEXT_STATUSES = ["queued", "agent_working", "approved", "in_delivery", "rejected_by_user"];
 // Cache only the positive per database binding: a negative answer is
 // re-checked so migration 0009 landing under a running isolate is seen,
 // and a fresh binding (tests, new isolate) is always checked honestly.
