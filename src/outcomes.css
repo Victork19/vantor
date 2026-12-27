@@ -158,3 +158,32 @@
 .outcome-hero .button-dark:hover { background: var(--paper); color: var(--ink); }
 .outcome-text-link { color: var(--paper); }
 .outcome-hero-points { border-top-color: rgba(247,244,237,.22); color: #a6a89b; }
+
+/* Brutal pass 27 Dec: no eyebrows, signature background, clean type. */
+:root{--sans:'Satoshi','Outfit',Arial,sans-serif;--display:'Clash Display','Satoshi',Arial,sans-serif}
+body{font-family:var(--sans)}
+h1,h2,h3,.brand,.outcome-card h3,.work-name{font-family:var(--display);letter-spacing:-.035em}
+.eyebrow,.desk-kicker{display:none!important}
+.outcomes-shell .outcomes-nav{background:rgba(23,25,23,.92);backdrop-filter:blur(14px);border-bottom:1px solid rgba(247,244,237,.12)}
+.outcomes-shell .outcomes-nav .brand,.outcomes-shell .outcomes-nav .nav-links a{color:var(--paper)}
+.outcomes-shell .outcomes-nav .nav-cta{color:var(--ink);background:var(--acid);border-color:var(--acid)}
+.outcome-hero-copy{margin:0;text-align:left;max-width:980px}
+.outcome-hero h1{font-size:clamp(64px,9vw,132px);line-height:.92}
+.outcome-lede{margin-left:0;margin-right:0}
+.outcome-actions{justify-content:flex-start}
+.outcome-hero-points{justify-content:flex-start;gap:48px}
+.outcome-hero:before{animation:glow-drift 14s ease-in-out infinite alternate}
+@keyframes glow-drift{from{opacity:.75;transform:translateX(-1.5%)}to{opacity:1;transform:translateX(1.5%)}}
+.outcome-reveal{animation:rise .8s cubic-bezier(.22,1,.36,1) both}
+@keyframes rise{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
+.outcome-card{transition:transform .35s cubic-bezier(.22,1,.36,1),box-shadow .35s,border-color .35s}
+.outcome-card:hover{transform:translateY(-6px);box-shadow:0 24px 50px rgba(23,25,23,.10);border-color:#b9b6aa}
+.outcome-card.priority{background:#eef7c8;border-color:#c6d98a}
+.outcome-card-cta{border:0;padding:0;background:none;text-decoration:underline;text-underline-offset:5px;font-weight:700}
+.button{transition:transform .2s,background .2s,color .2s}
+.button:active{transform:scale(.98)}
+.detail-title{font-size:22px;margin:0 0 14px}
+.buybox-label{font-size:13px;color:var(--muted)}
+@media (prefers-reduced-motion:reduce){.outcome-hero:before,.outcome-reveal{animation:none}.outcome-card{transition:none}}
+@media(max-width:620px){.outcome-hero-copy{text-align:left}.outcome-hero-points{gap:14px;align-items:flex-start}}
+.outcome-hero .outcome-reveal{animation:none;opacity:1;transform:none}

@@ -39,7 +39,7 @@ function ProofSections() {
     <>
       <section className="work-section" id="work">
         <div className="section-intro">
-          <p className="eyebrow">Proof of work</p>
+
           <h2>Built, shipped, <em>live.</em></h2>
           <p>Products and platforms engineered around real operational problems. The same standard runs every outcome pilot.</p>
         </div>
@@ -63,7 +63,7 @@ function ProofSections() {
       <section className="clients-section" id="clients">
         <div className="client-heading">
           <div>
-            <p className="eyebrow">Client websites</p>
+
             <h2>Digital experiences <em>built for businesses.</em></h2>
           </div>
           <p>A compact selection of websites delivered across interiors, property, automotive and media.</p>
@@ -85,7 +85,7 @@ function ProofSections() {
           <span>VantorCo</span>
         </div>
         <div className="contact-content">
-          <p className="eyebrow">Start a conversation</p>
+
           <h2>Tell us where work <em>gets stuck.</em></h2>
           <p>Not sure which outcome fits? Describe the list sitting on your desk and we will point you to the right pilot, or say plainly if none fits.</p>
           <a className="button button-light" href="mailto:bigvik.dev@gmail.com">bigvik.dev@gmail.com</a>
@@ -131,7 +131,7 @@ function ContactPage() {
   return (
     <RouteShell>
       <main className="route-main">
-        <p className="eyebrow">Start a conversation</p>
+
         <h1>Tell us where your<br /><em>business gets stuck.</em></h1>
         <p className="route-intro">We would like to understand how your business operates, what is creating unnecessary friction and where better systems could make a difference.</p>
         <form className="contact-form" action="mailto:bigvik.dev@gmail.com" method="post" encType="text/plain">
@@ -153,18 +153,18 @@ function ItradeXPage() {
     <RouteShell>
       <main className="case-study-main">
         <div className="case-study-top">
-          <p className="eyebrow">Engineering case study · Private project</p>
+
           <span>VantorCo / Work 05</span>
         </div>
         <h1>AI-assisted<br /><em>trading intelligence.</em></h1>
         <p className="case-study-intro">iTradeX is an AI-powered trading journal that interprets trading screenshots and generates personalised feedback to help traders review decisions and recognise patterns.</p>
         <div className="case-study-grid">
           <section>
-            <p className="eyebrow">The product</p>
+
             <p>iTradeX turns a trader’s visual record into a repeatable review practice: upload a screenshot, receive structured feedback, and build a history of decisions over time.</p>
           </section>
           <section>
-            <p className="eyebrow">Engineering contributions</p>
+
             <ul>
               <li>FastAPI backend</li>
               <li>PostgreSQL data layer</li>
@@ -189,7 +189,7 @@ function LegalPage({ type }: { type: 'privacy' | 'terms' }) {
   return (
     <RouteShell>
       <main className="route-main legal">
-        <p className="eyebrow">VantorCo / {privacy ? 'Privacy' : 'Terms'}</p>
+
         <h1>{privacy ? <>Privacy, by<br /><em>design.</em></> : <>Clear terms for<br /><em>clear work.</em></>}</h1>
         <p className="route-intro">{privacy
           ? 'This page explains what information VantorCo may receive when you contact us and how we use it.'
