@@ -609,12 +609,12 @@ async function claimOrder(env, id, identity) {
       SET assigned_agent_id = ?, assigned_agent_name = ?,
           claimed_at = CASE WHEN assigned_agent_id = ? THEN claimed_at ELSE ? END,
           updated_at = CURRENT_TIMESTAMP
-      WHERE id = ? AND payment_status = 'Successful'
+      WHERE id = ? AND payment_status IN ('Successful','Free')
         AND (assigned_agent_id IS NULL OR assigned_agent_id = '' OR assigned_agent_id = ?)`)
     .bind(identity.id, identity.name, identity.id, now, id, identity.id).run();
   const fresh = await getOrder(env, id);
   if (!updated?.meta?.changes) {
-    if (fresh.payment_status !== "Successful") {
+    if (!["Successful","Free"].includes(fresh.payment_status)) {
       return { httpStatus: 409, payload: { ok: false, httpStatus: 409, error: "Deposit is not verified yet. Only paid orders can be claimed.", assignment: assignmentOf(fresh), entry: await shapedEntry(env, fresh) } };
     }
     const holder = assignmentOf(fresh);
@@ -634,12 +634,12 @@ async function claimNext(env, args, identity) {
   const placeholders = statuses.map(() => "?").join(", ");
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const candidate = await env.DB.prepare(`SELECT id FROM outcome_orders
-        WHERE payment_status = 'Successful'
+        WHERE payment_status IN ('Successful','Free')
           AND (assigned_agent_id IS NULL OR assigned_agent_id = '')
           AND status IN (${placeholders})
         ORDER BY created_at ASC, id ASC LIMIT 1`).bind(...statuses).first();
     if (!candidate) {
-      return { httpStatus: 200, payload: { ok: true, claimed: false, assignment: null, entry: null, message: "No unclaimed paid orders are waiting." } };
+      return { httpStatus: 200, payload: { ok: true, claimed: false, assignment: null, entry: null, message: "No unclaimed orders are waiting." } };
     }
     const result = await claimOrder(env, candidate.id, identity);
     if (result.httpStatus !== 409) return result;
@@ -870,7 +870,7 @@ async function applyOperatorUpdate(env, id, update, identity = null) {
   if (next === "queued" || next === "awaiting_payment" || next === "payment_failed") {
     return { httpStatus: 409, payload: { ok: false, error: "Payment state is set by the verified Bachs webhook, not by the operator." } };
   }
-  if (row.payment_status !== "Successful" && next && !["needs_info"].includes(next)) {
+  if (!["Successful","Free"].includes(row.payment_status) && next && !["needs_info"].includes(next)) {
     return { httpStatus: 409, payload: { ok: false, error: "Deposit is not verified yet. Work starts after the verified webhook marks it paid." } };
   }
   // Batch by batch: a new batch can be prepared only when the previous
@@ -1271,7 +1271,7 @@ async function mcpCallTool(env, name, args, identity) {
     // Worker scope (C1): own claimed orders plus unclaimed paid work.
     // Full buyer PII for the whole queue is top-agent only.
     const scope = identity.role === "top" ? "" :
-      " AND payment_status = 'Successful' AND (assigned_agent_id IS NULL OR assigned_agent_id = '' OR assigned_agent_id = ?)";
+      " AND payment_status IN ('Successful','Free') AND (assigned_agent_id IS NULL OR assigned_agent_id = '' OR assigned_agent_id = ?)";
     const scopeBind = identity.role === "top" ? [] : [identity.id];
     const rows = args.status
       ? await env.DB.prepare(`SELECT * FROM outcome_orders WHERE status = ?${scope} ORDER BY created_at DESC LIMIT ?`).bind(args.status, ...scopeBind, limit).all()
@@ -1738,7 +1738,7 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       if (!auth) return json({ ok: false, error: "Unauthorized. Send your per-agent credential or sign in to the Desk." }, 401, cors);
       const status = url.searchParams.get("status") || "";
       const scope = isTop(auth) ? "" :
-        " AND payment_status = 'Successful' AND (assigned_agent_id IS NULL OR assigned_agent_id = '' OR assigned_agent_id = ?)";
+        " AND payment_status IN ('Successful','Free') AND (assigned_agent_id IS NULL OR assigned_agent_id = '' OR assigned_agent_id = ?)";
       const scopeBind = isTop(auth) ? [] : [auth.agentId];
       const rows = status
         ? await env.DB.prepare(`SELECT * FROM outcome_orders WHERE status = ?${scope} ORDER BY created_at DESC LIMIT 200`).bind(status, ...scopeBind).all()
