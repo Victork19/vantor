@@ -1727,7 +1727,7 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       return json({ ok: true, kind, approval_token: token, expires_at: expiresAt, payload: body.payload }, 200, cors);
     }
 
-    if ((path === "/api/agents/disconnect" || path === "/api/agents/reconnect") && request.method === "POST") {
+    if ((path === "/api/agents/disconnect" || path === "/api/agents/reconnect" || path === "/api/agents/delete") && request.method === "POST") {
       const auth = await authenticateOperator(request, env, controlRoomAdmin);
       if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
       if (!isTop(auth)) return json({ ok: false, error: "Disconnect control is top-agent or Desk only." }, 403, cors);
@@ -1741,6 +1741,12 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       if (!agentId) return json({ ok: false, error: "Agent id is required." }, 400, cors);
       const existing = await env.DB.prepare("SELECT * FROM mcp_agents WHERE id = ?").bind(agentId).first();
       if (!existing) return json({ ok: false, error: "Agent not found." }, 404, cors);
+      if (path.endsWith("/delete")) {
+        if (!existing.revoked_at) return json({ ok: false, error: "Disconnect the agent first, then delete its card." }, 409, cors);
+        try { await env.DB.prepare("DELETE FROM agent_credentials WHERE agent_id = ?").bind(agentId).run(); } catch { /* pre-0013 */ }
+        await env.DB.prepare("DELETE FROM mcp_agents WHERE id = ?").bind(agentId).run();
+        return json({ ok: true, deleted: true, id: agentId }, 200, cors);
+      }
       const disconnect = path.endsWith("/disconnect");
       let releasedClaims = 0;
       if (disconnect) {

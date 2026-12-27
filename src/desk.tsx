@@ -228,14 +228,14 @@ function OutcomesQueue({ entries, error, onRefresh, onUpdate }: { entries: Outco
 }
 
 function AgentsView({ agents, error, onRefresh }: { agents: Agent[]; error: string; onRefresh: () => Promise<unknown> }) {
-  const [control, setControl] = useState<{ id: string; action: 'disconnect' | 'reconnect' } | null>(null)
+  const [control, setControl] = useState<{ id: string; action: 'disconnect' | 'reconnect' | 'delete' } | null>(null)
   const [toast, setToast] = useState<{ type: 'loading' | 'success' | 'error'; title: string; detail: string } | null>(null)
-  const act = async (agent: Agent, action: 'disconnect' | 'reconnect') => {
-    setToast({ type: 'loading', title: action === 'disconnect' ? 'Disconnecting agent' : 'Allowing reconnect', detail: `${agent.name} (${agent.id})` })
+  const act = async (agent: Agent, action: 'disconnect' | 'reconnect' | 'delete') => {
+    setToast({ type: 'loading', title: action === 'disconnect' ? 'Disconnecting agent' : action === 'delete' ? 'Deleting agent card' : 'Allowing reconnect', detail: `${agent.name} (${agent.id})` })
     try {
       const payload = await deskApi(`/api/agents/${action}`, { method: 'POST', body: JSON.stringify({ id: agent.id, reason: 'Disconnected by operator from Desk' }) })
       setControl(null); await onRefresh()
-      setToast({ type: 'success', title: action === 'disconnect' ? 'Agent disconnected' : 'Reconnect allowed', detail: action === 'disconnect' ? `${agent.name} is blocked from heartbeat, claiming and all MCP tools.${payload.releasedClaims ? ` ${payload.releasedClaims} claim${payload.releasedClaims === 1 ? '' : 's'} released.` : ''}` : `${agent.name} can heartbeat and claim work again.` })
+      setToast({ type: 'success', title: action === 'disconnect' ? 'Agent disconnected' : action === 'delete' ? 'Agent card deleted' : 'Reconnect allowed', detail: action === 'delete' ? `${agent.name} card removed.` : action === 'disconnect' ? `${agent.name} is blocked from heartbeat, claiming and all MCP tools.${payload.releasedClaims ? ` ${payload.releasedClaims} claim${payload.releasedClaims === 1 ? '' : 's'} released.` : ''}` : `${agent.name} can heartbeat and claim work again.` })
       window.setTimeout(() => setToast((c) => c?.type === 'success' ? null : c), 5600)
     } catch (err) { setToast({ type: 'error', title: 'Control failed', detail: err instanceof Error ? err.message : 'Agent control failed.' }) }
   }
@@ -278,7 +278,7 @@ function AgentsView({ agents, error, onRefresh }: { agents: Agent[]; error: stri
         <div><strong>{agent.calls ?? 0}</strong><span>Calls</span></div>
       </div>
       {agent.revokedAt
-        ? <div className="agent-control"><p>Disconnected{agent.revokeReason ? `: ${agent.revokeReason}` : ''}. Heartbeat, claiming and tools are blocked.</p><button className="desk-secondary" onClick={() => void act(agent, 'reconnect')} disabled={toast?.type === 'loading'}>Allow reconnect</button></div>
+        ? <div className="agent-control"><p>Disconnected{agent.revokeReason ? `: ${agent.revokeReason}` : ''}. Heartbeat, claiming and tools are blocked.</p><button className="desk-secondary" onClick={() => void act(agent, 'reconnect')} disabled={toast?.type === 'loading'}>Allow reconnect</button><button className="agent-disconnect" onClick={() => void act(agent, 'delete')} disabled={toast?.type === 'loading'}>Delete card</button></div>
         : control?.id === agent.id
           ? <div className="agent-control confirm"><p>Disconnect {agent.name}? Its claims release and every MCP call is blocked until you allow reconnect.</p><div><button className="desk-secondary" onClick={() => setControl(null)}>Cancel</button><button className="agent-disconnect" onClick={() => void act(agent, 'disconnect')} disabled={toast?.type === 'loading'}>{toast?.type === 'loading' ? 'Disconnecting…' : 'Disconnect agent'}</button></div></div>
           : <div className="agent-control"><button className="agent-disconnect quiet" onClick={() => setControl({ id: agent.id, action: 'disconnect' })}>Disconnect agent</button></div>}
