@@ -1,6 +1,5 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { resolve } from 'node:path'
 
 // outcomes/index.html is a second entry so Vite injects VITE_API_BASE_URL
 // (the existing desk Worker on workers.dev, same host the desk uses) into
@@ -11,8 +10,8 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: {
-        main: resolve(__dirname, 'index.html'),
-        outcomes: resolve(__dirname, 'outcomes/index.html'),
+        main: 'index.html',
+        outcomes: 'outcomes/index.html',
       },
     },
   },

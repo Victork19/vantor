@@ -80,6 +80,12 @@ function pricing(request) {
 
 const json = (data, status = 200, extra = {}) => Response.json(data, { status, headers: { "Cache-Control": "no-store", ...extra } });
 const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e || "");
+const safeProofLink = (value) => {
+  try {
+    const url = new URL(String(value || ""));
+    return ["http:", "https:"].includes(url.protocol) ? url.toString().slice(0, 500) : "";
+  } catch { return ""; }
+};
 const STATUSES = ["awaiting_payment", "payment_failed", "queued", "agent_working", "awaiting_approval", "approved", "in_delivery", "proof_ready", "needs_info", "rejected_by_user"];
 const STATUS_LABELS = {
   awaiting_payment: "Deposit not paid yet", payment_failed: "Deposit payment failed",
@@ -215,7 +221,7 @@ async function applyOperatorUpdate(env, id, update) {
     }
     await env.DB.prepare("INSERT INTO outcome_proof (id, order_id, title, detail, link) VALUES (?, ?, ?, ?, ?)")
       .bind(crypto.randomUUID(), id, String(update.proof.title || "Proof").slice(0, 200),
-        String(update.proof.detail || "").slice(0, 2000), String(update.proof.link || "").slice(0, 500)).run();
+        String(update.proof.detail || "").slice(0, 2000), safeProofLink(update.proof.link)).run();
   }
   await env.DB.prepare("UPDATE outcome_orders SET status = ?, prepared_batch_json = ?, operator_note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
     .bind(next || row.status, preparedJson, update.note ? String(update.note).slice(0, 1000) : row.operator_note, id).run();
