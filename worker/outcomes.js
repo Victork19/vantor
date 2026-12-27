@@ -39,6 +39,7 @@ const OFFERS = [
   { slug: "document-chase", rank: 4, name: "Month End Document Chase Pilot", outcome: "Client documents in before deadline, without your team chasing.", alternative: "Outsourced bookkeeping runs about \u20a665,000 to \u20a6300,000 a month, and clients still ignore the document requests. This pilot chases the documents in at a fixed \u20a6125,000.", scope: "One month end cycle, up to 30 clients", pilotNgn: 125000, depositNgn: 62500, pilotUsd: 83, subNgn: [100000, 250000], subUsd: [149, 249], subNote: "per month by client count", bundle: false },
   { slug: "dead-list-revival", rank: 5, name: "Dead List Revival Pilot", outcome: "We wake up your old enquiries and bring back booked calls.", alternative: "Appointment setters charge \u20a6250,000 a month and up, or \u20a615,000 to \u20a660,000 per booked call. This pilot wakes 200 old enquiries at a fixed \u20a650,000.", scope: "14 days, up to 200 old enquiries", pilotNgn: 50000, depositNgn: 25000, pilotUsd: 33, subNgn: [50000, 100000], subUsd: [49, 99], subNote: "per month for ongoing revival", bundle: false },
 ];
+const FREE_OFFER = { slug: "free-list-audit", rank: 0, name: "Free List Audit", outcome: "Send one stuck list. An agent audits it and returns a revival plan you approve.", alternative: "", pain: "A list sits cold and nobody knows where to start.", buyer: "Any business holding a stuck list", scope: "Free, one list, up to 50 names, audit and plan only", pilotNgn: 0, depositNgn: 0, pilotUsd: 0, subNgn: [0,0], subUsd: [0,0], subNote: "free test outcome", included: ["List audit","Segmented revival plan","First batch draft for approval"], notIncluded: ["Sending messages","Bought or scraped lists"], proof: ["Audit summary","Revival plan","Batch draft"], youSupply: "Describe the list you hold and how follow-up happens today.", bundle: false };
 const BUNDLE = { name: "School bundle: admissions plus fee collection", pilotNgn: 125000, depositNgn: 62500, pilotUsd: 83, subNgn: [150000, 200000], subUsd: [149, 199], subNote: "per month across the year" };
 
 let catalogReady;
@@ -98,6 +99,7 @@ async function catalogOffers(env, includeInactive = false) {
   // M2: a DB error or an all-archived/emptied catalog returns nothing.
   // Deleted outcomes must never come back purchasable via a fallback.
   await ensureCatalog(env);
+  { await env.DB.prepare('CREATE TABLE IF NOT EXISTS free_offer_meta (id INTEGER PRIMARY KEY CHECK (id = 1))').run(); const seeded = await env.DB.prepare('SELECT id FROM free_offer_meta WHERE id = 1').first(); if (!seeded) { const o = catalogPayload(FREE_OFFER); await env.DB.prepare(`INSERT OR IGNORE INTO outcome_catalog (slug, rank, name, outcome, pain, buyer, scope, pilot_ngn, deposit_ngn, pilot_usd, sub_ngn_low, sub_ngn_high, sub_usd_low, sub_usd_high, sub_note, included_json, not_included_json, proof_json, you_supply, alternative, bundle, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(o.slug,o.rank,o.name,o.outcome,o.pain,o.buyer,o.scope,o.pilotNgn,o.depositNgn,o.pilotUsd,o.subNgn[0],o.subNgn[1],o.subUsd[0],o.subUsd[1],o.subNote,JSON.stringify(o.included),JSON.stringify(o.notIncluded),JSON.stringify(o.proof),o.youSupply,o.alternative,0,1).run(); await env.DB.prepare('INSERT OR IGNORE INTO free_offer_meta (id) VALUES (1)').run(); } }
   const rows = await env.DB.prepare(`SELECT * FROM outcome_catalog ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY rank ASC, name ASC`).all();
   return (rows.results || []).map(catalogRow);
 }
@@ -106,9 +108,10 @@ async function catalogOffers(env, includeInactive = false) {
 // can never be zero-value. Returns an error string or null.
 function validateOfferPrices(offer) {
   const ints = ["pilotNgn", "depositNgn", "pilotUsd"];
-  for (const field of ints) {
+  const free = ints.every((field) => Number(offer[field]) === 0);
+  if (!free) for (const field of ints) {
     if (!Number.isInteger(Number(offer[field])) || Number(offer[field]) <= 0)
-      return `${field} must be a positive whole number. Nothing was changed.`;
+      return `${field} must be a positive whole number, or all prices zero for a free outcome. Nothing was changed.`;
   }
   if (Number(offer.depositNgn) > Number(offer.pilotNgn))
     return "depositNgn cannot exceed pilotNgn. Nothing was changed.";
@@ -158,6 +161,7 @@ async function pricing(request, env) {
   const ngn = (v) => "₦" + v.toLocaleString("en-NG");
   const isNg = country === "NG";
   const priceSet = (o) => {
+    if (!o.pilotNgn && !o.depositNgn && !o.pilotUsd) return { pilotDisplay: "Free", depositDisplay: "Free", subDisplay: "Free", subNote: o.subNote };
     const pilot = isNg ? ngn(o.pilotNgn) : fromUsd(o.pilotUsd);
     const deposit = isNg ? ngn(o.depositNgn) : fromUsd(o.pilotUsd / 2);
     const subLo = isNg ? ngn(o.subNgn[0]) : fromUsd(o.subUsd[0]);
@@ -186,7 +190,7 @@ const safeProofLink = (value) => {
 const STATUSES = ["awaiting_payment", "payment_failed", "queued", "agent_working", "awaiting_approval", "approved", "in_delivery", "proof_ready", "needs_info", "rejected_by_user"];
 const STATUS_LABELS = {
   awaiting_payment: "Deposit not paid yet", payment_failed: "Deposit payment failed",
-  queued: "In queue, deposit verified", agent_working: "Agent working",
+  queued: "In queue", agent_working: "Agent working",
   awaiting_approval: "Your approval needed", approved: "Approved, delivery running",
   in_delivery: "Delivery running", proof_ready: "Proof uploaded",
   needs_info: "We need one thing from you", rejected_by_user: "You rejected this batch",
@@ -1498,7 +1502,8 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       const evaluated = await evaluatePromo(env, body.promoCode, body.slug, depositBeforePromoMinor, checkoutCurrency);
       if (!evaluated.ok) return json({ ok: false, error: evaluated.error }, 400, cors);
       const depositMinor = depositBeforePromoMinor - evaluated.discountMinor;
-      if (!(depositMinor > 0)) return json({ ok: false, error: "This outcome is not purchasable right now." }, 400, cors);
+      const isFree = depositBeforePromoMinor === 0;
+      if (!isFree && !(depositMinor > 0)) return json({ ok: false, error: "This outcome is not purchasable right now." }, 400, cors);
       const depositDisplay = evaluated.code
         ? (checkoutCurrency === "NGN" ? ngnFormat(depositMinor / 100) : "$" + (depositMinor / 100).toFixed(2))
         : priced.depositDisplay;
@@ -1513,36 +1518,38 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
           (id, slug, offer_name, name, email, business, role, list_size, details, country, currency,
            pilot_display, deposit_display, deposit_minor, checkout_currency, status, payment_status, token_hash,
            promo_code, promo_discount_minor, deposit_before_promo_minor)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'awaiting_payment', 'Unpaid', ?, ?, ?, ?)`)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
           .bind(id, body.slug, chosen.name, name, email, business,
             String(body.role || "").slice(0, 120), String(body.listSize || "").slice(0, 80), details,
             p.country, p.currency, priced.pilotDisplay, depositDisplay,
-            depositMinor, checkoutCurrency, await sha256Hex(statusToken),
+            depositMinor, checkoutCurrency, isFree ? "queued" : "awaiting_payment", isFree ? "Free" : "Unpaid", await sha256Hex(statusToken),
             evaluated.code, evaluated.discountMinor, depositBeforePromoMinor).run();
       } else {
         await env.DB.prepare(`INSERT INTO outcome_orders
           (id, slug, offer_name, name, email, business, role, list_size, details, country, currency,
            pilot_display, deposit_display, deposit_minor, checkout_currency, status, payment_status, token_hash)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'awaiting_payment', 'Unpaid', ?)`)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
           .bind(id, body.slug, chosen.name, name, email, business,
             String(body.role || "").slice(0, 120), String(body.listSize || "").slice(0, 80), details,
             p.country, p.currency, priced.pilotDisplay, depositDisplay,
-            depositMinor, checkoutCurrency, await sha256Hex(statusToken)).run();
+            depositMinor, checkoutCurrency, isFree ? "queued" : "awaiting_payment", isFree ? "Free" : "Unpaid", await sha256Hex(statusToken)).run();
       }
       const order = await getOrder(env, id);
-      const checkout = await createCheckout(env, order, origin, statusToken);
+      const checkout = isFree ? { checkout_url: null } : await createCheckout(env, order, origin, statusToken);
       if (!checkout.checkout_url && evaluated.code) await releasePromo(env, id);
       return json({
         ok: true, stored: true, id, statusToken,
-        status: "awaiting_payment", statusLabel: STATUS_LABELS.awaiting_payment,
+        status: isFree ? "queued" : "awaiting_payment", statusLabel: isFree ? STATUS_LABELS.queued : STATUS_LABELS.awaiting_payment,
         pilotDisplay: priced.pilotDisplay, depositDisplay,
         promoCode: evaluated.code, promoDiscountMinor: evaluated.discountMinor,
         checkout_url: checkout.checkout_url || null,
         checkout_error: checkout.error || null,
-        next: checkout.checkout_url
+        next: isFree
+          ? "Free outcome queued. An agent will claim it, prepare the work, and nothing sends in your name until you approve the first batch."
+          : checkout.checkout_url
           ? "Pay the deposit by direct checkout. Your pilot enters the queue the moment payment is verified by webhook. Nothing sends in your name until you approve the first batch."
           : "Your place is saved. Open your dashboard to pay the deposit when checkout is ready.",
-      }, checkout.checkout_url ? 200 : 202, cors);
+      }, isFree || checkout.checkout_url ? 200 : 202, cors);
     }
 
     if (path === "/api/outcomes/checkout/resume" && request.method === "POST") {
