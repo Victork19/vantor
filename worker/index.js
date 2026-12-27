@@ -54,7 +54,7 @@ const hmacHex = async (value, secret) => Array.from(new Uint8Array(await crypto.
 const equal = (a, b) => { if (!a || !b || a.length !== b.length) return false; let result = 0; for (let i = 0; i < a.length; i += 1) result |= a.charCodeAt(i) ^ b.charCodeAt(i); return result === 0 }
 const id = () => crypto.randomUUID()
 const cookieName = 'vco_desk_session'
-const buildVersion = 'checkout-diagnostics-2'
+const buildVersion = 'auth-login-fix-2026-12-27'
 const configuredValue = (value) => {
   const text = String(value ?? '').trim()
   return text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) ? text.slice(1, -1).trim() : text

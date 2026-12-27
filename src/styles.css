@@ -107,3 +107,6 @@ section[id] { scroll-margin-top: 84px; }
 
 /* Logo is one asset file (/logo.svg, extracted from the desk). No CSS bars. */
 .mark{width:44px;height:44px;border-radius:14px;flex:none;display:block;background:none;box-shadow:none;padding:0}
+
+/* Inline logo: transparent, exact bars, no img edge lines (Victor 27 Dec) */
+.mark{width:auto;height:30px;flex:none;display:block;background:none;box-shadow:none;padding:0;border-radius:0}
