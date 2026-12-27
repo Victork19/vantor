@@ -125,11 +125,13 @@ function DeskApp() {
       <div className="desk-side-bottom"><div className="desk-admin"><span>VK</span><div><strong>Vantor Admin</strong><small>Administrator</small></div><button aria-label="Account menu">···</button></div><a href="/">← Back to website</a></div>
     </aside>
     <main className="desk-main">
-      <header className="desk-header"><div><p className="desk-kicker">{view === 'overview' ? 'Workspace overview' : view === 'invoices' ? 'Invoice register' : 'Workspace configuration'}</p><h1>{view === 'overview' ? 'Good morning, Victor.' : view === 'invoices' ? 'Invoices' : 'Settings'}</h1></div><div className="desk-header-actions"><span className="desk-live"><i /> Local workspace</span><button className="desk-primary" onClick={() => setShowCreate(true)}>＋ New invoice</button></div></header>
+      <header className="desk-header"><div><p className="desk-kicker">{viewKicker}</p><h1>{viewTitle}</h1></div><div className="desk-header-actions"><span className="desk-live"><i /> Control room</span>{(view === 'overview' || view === 'invoices') && <button className="desk-primary" onClick={() => setShowCreate(true)}>＋ New invoice</button>}</div></header>
       {notice && <div className="desk-toast">{notice}</div>}
       {loadError && <div className="desk-alert">{loadError} <button onClick={loadInvoices}>Retry</button></div>}
       {view === 'overview' && <Overview invoices={invoices} totals={totals} onOpen={() => setView('invoices')} onCreate={() => setShowCreate(true)} />}
       {view === 'invoices' && <InvoiceRegister invoices={visible} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} onIssue={issue} onCopy={copyLink} onCreate={() => setShowCreate(true)} />}
+      {view === 'outcomes' && <OutcomesQueue entries={outcomes} onRefresh={loadControlRoom} />}
+      {view === 'agents' && <AgentsView agents={agents} onRefresh={loadControlRoom} />}
       {view === 'settings' && <Settings />}
     </main>
     {showCreate && <CreateInvoice onClose={() => setShowCreate(false)} onSave={async (invoice) => { setNotice('Saving invoice…'); setShowCreate(false); setView('invoices'); try { await persistInvoice(invoice); setNotice('Invoice created successfully') } catch (error) { setNotice(error instanceof Error ? error.message : 'Invoice could not be created') } window.setTimeout(() => setNotice(''), 3000) }} />}
