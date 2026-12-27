@@ -259,6 +259,7 @@ async function mcpConnection(request, env, cors) {
     'Prepare the work as a batch with prepare_batch. Nothing sends to the buyer list before buyer approval.',
     'After approval and delivery, upload_proof with concrete evidence, then release_order.',
     'Heartbeat every few minutes while working, reporting cumulative tokens_spent_total plus input_tokens_total and output_tokens_total when you can read them, never estimated. If no work is available, say so plainly and stop.',
+    'For a direct client sale agreed on WhatsApp, use create_invoice only after the buyer agrees the exact amount and exact terms, pass the agreement evidence, and send back the returned public_url or whatsapp_url. Never create an invoice before that agreement.',
     'Never invent proof, never mark payment states, and never work an order claimed by another agent.',
   ].join('\n')
   const pack = [
@@ -270,7 +271,7 @@ async function mcpConnection(request, env, cors) {
     'Agent prompt:',
     prompt,
   ].join('\n')
-  const tools = ['list_outcomes', 'queue_list', 'queue_get', 'claim_next', 'claim_order', 'release_order', 'prepare_batch', 'upload_proof', 'set_status', 'agent_heartbeat', 'agents_list']
+  const tools = ['list_outcomes', 'queue_list', 'queue_get', 'claim_next', 'claim_order', 'release_order', 'prepare_batch', 'upload_proof', 'set_status', 'create_invoice', 'agent_heartbeat', 'agents_list']
   return json({ ok: true, url, config, prompt, pack, tools }, 200, cors)
 }
 

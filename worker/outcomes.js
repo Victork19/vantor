@@ -679,6 +679,131 @@ async function applyOperatorUpdate(env, id, update, identity = null) {
   return { httpStatus: 200, payload: { ok: true, batch: newBatch, entry: shapeOrder(fresh, await proofFor(env, id), true, await batchesFor(env, id)) } };
 }
 
+// ---- MCP create_invoice: direct client invoice for WhatsApp outreach ----
+// Approval gate (Victor rule): nothing is created until the buyer has agreed
+// the exact amount and the exact terms. The caller must assert that agreement
+// with evidence, state the terms verbatim, and state the expected total in
+// minor units; any mismatch refuses and creates nothing. On success the
+// invoice is Issued (payable) and the public link plus a ready WhatsApp send
+// link come back. Payment still counts only on verified Bachs webhook.
+const moneyDisplay = (minor, currency) =>
+  `${currency === "NGN" ? "NGN " : currency + " "}${(minor / 100).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+async function createInvoiceMcp(env, args, identity) {
+  const fail = (error) => ({ ok: false, created: false, error });
+  const clientName = String(args.client_name || "").trim().slice(0, 160);
+  const clientEmail = String(args.client_email || "").trim().toLowerCase().slice(0, 200);
+  const whatsappRaw = String(args.client_whatsapp || "").trim();
+  const whatsappDigits = whatsappRaw.replace(/[^\d]/g, "");
+  const currency = String(args.currency || "NGN").trim().toUpperCase();
+  const terms = String(args.terms || "").trim().slice(0, 2000);
+  const evidence = String(args.agreement_evidence || "").trim().slice(0, 1000);
+  const expectedTotal = Number(args.expected_total_minor);
+  const idempotencyKey = String(args.idempotency_key || "").trim().slice(0, 120);
+
+  if (args.buyer_agreed_exact_amount_and_terms !== true)
+    return fail("Approval gate: buyer_agreed_exact_amount_and_terms must be true. Nothing is created until the buyer agrees the exact amount and terms.");
+  if (evidence.length < 12)
+    return fail("Approval gate: agreement_evidence is required, for example the buyer WhatsApp reply agreeing the amount and terms. Nothing was created.");
+  if (terms.length < 12)
+    return fail("Approval gate: terms must state the exact agreed terms (what is delivered, deposit or full payment, balance timing). Nothing was created.");
+  if (clientName.length < 2) return fail("client_name is required. Nothing was created.");
+  if (!["NGN", "USD"].includes(currency)) return fail("currency must be NGN or USD for Bachs checkout. Nothing was created.");
+  if (clientEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clientEmail)) return fail("client_email is not a valid email. Nothing was created.");
+  if (whatsappRaw && !/^\+?\d{10,15}$/.test(whatsappRaw.replace(/[\s()-]/g, "")))
+    return fail("client_whatsapp must be an international number like +2348012345678. Nothing was created.");
+  if (!Number.isInteger(expectedTotal) || expectedTotal <= 0)
+    return fail("expected_total_minor must be the exact agreed total in minor units (kobo or cents), a positive integer. Nothing was created.");
+
+  let items;
+  if (Array.isArray(args.items) && args.items.length) {
+    items = args.items.map((item) => {
+      const quantity = Number(item.quantity || 1);
+      const unit = Number(item.unit_price_minor);
+      return {
+        name: String(item.name || "").trim().slice(0, 200),
+        description: String(item.description || "").trim().slice(0, 1000),
+        quantity: String(quantity), unit,
+        line: Math.round(quantity * unit),
+      };
+    });
+    if (items.some((i) => !i.name || !Number.isInteger(i.unit) || i.unit <= 0 || !(Number(i.quantity) > 0)))
+      return fail("Every item needs a name, positive quantity and integer unit_price_minor. Nothing was created.");
+  } else if (Number.isInteger(Number(args.amount_minor)) && Number(args.amount_minor) > 0) {
+    const unit = Number(args.amount_minor);
+    items = [{ name: String(args.item_name || args.title || "VantorCo outcome pilot").trim().slice(0, 200),
+      description: String(args.description || "").trim().slice(0, 1000), quantity: "1", unit, line: unit }];
+  } else {
+    return fail("Provide items with unit_price_minor, or amount_minor with item_name. Nothing was created.");
+  }
+  const minorOrZero = (v) => (v === undefined || v === null ? 0 : Number(v));
+  const discount = minorOrZero(args.discount_minor), tax = minorOrZero(args.tax_minor), charges = minorOrZero(args.charges_minor);
+  if ([discount, tax, charges].some((v) => !Number.isInteger(v) || v < 0))
+    return fail("discount_minor, tax_minor and charges_minor must be non-negative integers. Nothing was created.");
+  const subtotal = items.reduce((sum, i) => sum + i.line, 0);
+  const total = subtotal - discount + tax + charges;
+  if (total !== expectedTotal)
+    return fail(`Exact amount gate: items total ${total} minor does not equal expected_total_minor ${expectedTotal}. Nothing was created. Fix the amount the buyer actually agreed.`);
+
+  const origin = (env.FRONTEND_ORIGIN || "https://vantorco.pages.dev").replace(/\/$/, "");
+  const shape = (row, token) => {
+    const url = `${origin}/invoice/${encodeURIComponent(token)}`;
+    const amount = moneyDisplay(Number(row.total_minor), row.currency);
+    const message = `Hello ${clientName}, here is your VantorCo invoice ${row.invoice_number} for ${amount}. Terms as agreed: ${terms} Pay here: ${url}`;
+    return {
+      ok: true, created: true, invoice_id: row.id, invoice_number: row.invoice_number,
+      status: row.status, currency: row.currency, total_minor: Number(row.total_minor),
+      amount_display: amount, terms, client_name: clientName,
+      client_whatsapp: whatsappDigits ? `+${whatsappDigits}` : null,
+      public_url: url,
+      whatsapp_url: whatsappDigits ? `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(message)}` : null,
+      whatsapp_message: whatsappDigits ? message : null,
+      payment_counts_when: "Verified Bachs webhook only. A sent link or a checkout redirect is not payment.",
+    };
+  };
+
+  if (idempotencyKey) {
+    const existing = await env.DB.prepare(
+      "SELECT * FROM invoices WHERE notes LIKE ? ORDER BY created_at ASC LIMIT 1")
+      .bind(`%idem:${idempotencyKey}%`).first();
+    if (existing && existing.public_token) return { ...shape(existing, existing.public_token), created: false, idempotent_replay: true };
+  }
+
+  const invoiceId = "inv_" + randomHex(10);
+  const clientId = "cli_" + randomHex(10);
+  const rawToken = randomToken(24);
+  /* Desk public invoice lookup hashes tokens as base64url SHA-256 (worker/index.js sha256), not hex. */
+  const tokenHash = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawToken))))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const today = new Date();
+  const issueDate = /^\d{4}-\d{2}-\d{2}$/.test(args.issue_date || "") ? args.issue_date : today.toISOString().slice(0, 10);
+  const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(args.due_date || "")
+    ? args.due_date
+    : new Date(today.getTime() + 14 * 86400000).toISOString().slice(0, 10);
+  const number = `VCO-${issueDate.slice(0, 4)}-${randomHex(3).toUpperCase()}`;
+  const title = String(args.title || items[0].name).trim().slice(0, 200);
+  const notes = [
+    `Terms agreed: ${terms}`,
+    `Agreement evidence: ${evidence}`,
+    `Created via MCP create_invoice by agent ${identity.id} for direct client outreach.`,
+    idempotencyKey ? `idem:${idempotencyKey}` : "",
+  ].filter(Boolean).join("\n");
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO clients (id, name, email, phone) VALUES (?, ?, ?, ?)")
+      .bind(clientId, clientName, clientEmail || null, whatsappDigits ? `+${whatsappDigits}` : null),
+    env.DB.prepare(`INSERT INTO invoices
+      (id, invoice_number, client_id, public_token_hash, public_token, issue_date, due_date, currency,
+       title, description, notes, subtotal_minor, discount_minor, tax_minor, charges_minor, total_minor, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Issued')`)
+      .bind(invoiceId, number, clientId, tokenHash, rawToken, issueDate, dueDate, currency,
+        title, String(args.description || "").trim().slice(0, 2000) || null, notes,
+        subtotal, discount, tax, charges, total),
+    ...items.map((item, index) => env.DB.prepare(
+      "INSERT INTO invoice_items (id, invoice_id, position, name, description, quantity, unit_price_minor, line_total_minor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind("item_" + randomHex(10), invoiceId, index, item.name, item.description, item.quantity, item.unit, item.line)),
+  ]);
+  return shape({ id: invoiceId, invoice_number: number, status: "Issued", currency, total_minor: total }, rawToken);
+}
+
 // ---- MCP (remote HTTP JSON-RPC) ----
 const MCP_TOOLS = [
   { name: "list_outcomes", description: "List the five outcome pilots with approved prices.", inputSchema: { type: "object", properties: {} } },
@@ -691,6 +816,7 @@ const MCP_TOOLS = [
   { name: "upload_proof", description: "Upload proof to the buyer dashboard. Approval gate blocks this before buyer approval, and while another agent holds the claim. Pass the same agent_id used to claim.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, detail: { type: "string" }, link: { type: "string" }, status: { type: "string", enum: ["in_delivery", "proof_ready"] }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id", "title", "detail"] } },
   { name: "set_status", description: "Move an order to agent_working or needs_info, with a note the buyer can see.", inputSchema: { type: "object", properties: { id: { type: "string" }, status: { type: "string", enum: ["agent_working", "needs_info"] }, note: { type: "string" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id", "status"] } },
   { name: "agent_heartbeat", description: "Presence heartbeat. Call every few minutes while working so the operator desk shows you connected, with your current order and batch. Report cumulative tokens_spent_total (and input/output totals when known) so the desk shows token spend per agent; never estimate tokens you cannot read. Connected means seen in the last 5 minutes, idle to 30, then offline. Pass the same agent_id on every call for a durable named presence.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" }, current_order_id: { type: "string" }, current_batch_title: { type: "string" }, current_batch_status: { type: "string" }, tokens_spent_total: { type: "number" }, input_tokens_total: { type: "number" }, output_tokens_total: { type: "number" } } } },
+  { name: "create_invoice", description: "Create a payable client invoice for direct WhatsApp outreach and return the public payment link plus a ready wa.me send link. Approval gate: nothing is created until the buyer has agreed the exact amount and exact terms. You must pass buyer_agreed_exact_amount_and_terms true, agreement_evidence (for example the buyer WhatsApp reply), terms verbatim, and expected_total_minor exactly equal to the items total. Any mismatch refuses and creates nothing. Payment counts only on verified Bachs webhook.", inputSchema: { type: "object", properties: { client_name: { type: "string" }, client_email: { type: "string" }, client_whatsapp: { type: "string", description: "International format, for example +2348012345678" }, title: { type: "string" }, description: { type: "string" }, currency: { type: "string", enum: ["NGN", "USD"] }, items: { type: "array", items: { type: "object", properties: { name: { type: "string" }, description: { type: "string" }, quantity: { type: "number" }, unit_price_minor: { type: "number", description: "Exact unit price in kobo or cents" } }, required: ["name", "unit_price_minor"] } }, amount_minor: { type: "number", description: "Single line shortcut instead of items, exact total in minor units" }, item_name: { type: "string" }, discount_minor: { type: "number" }, tax_minor: { type: "number" }, charges_minor: { type: "number" }, expected_total_minor: { type: "number", description: "Exact total the buyer agreed, in minor units. Must equal the computed total." }, terms: { type: "string", description: "Exact agreed terms: what is delivered, deposit or full payment, balance timing" }, buyer_agreed_exact_amount_and_terms: { type: "boolean" }, agreement_evidence: { type: "string", description: "Evidence the buyer agreed, for example their WhatsApp reply with time" }, issue_date: { type: "string" }, due_date: { type: "string" }, idempotency_key: { type: "string", description: "Repeat calls with the same key return the first invoice instead of creating a duplicate" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["client_name", "expected_total_minor", "terms", "buyer_agreed_exact_amount_and_terms", "agreement_evidence"] } },
   { name: "agents_list", description: "List MCP agents seen by this Worker: connected count, presence (connected/idle/offline), last seen, current order, batch and claimed order ids per agent.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" } } } },
 ];
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
@@ -748,6 +874,11 @@ async function mcpCallTool(env, name, args, identity) {
     const r = await applyOperatorUpdate(env, args.id, { status: args.status || "proof_ready", proof: { title: args.title, detail: args.detail, link: args.link } }, identity);
     await heartbeat(env, identity, "tools/call:upload_proof", { orderId: args.id, batchTitle: args.title, batchStatus: args.status || "proof_ready", countProof: r.httpStatus === 200 });
     return mcpResult({ ...r.payload, httpStatus: r.httpStatus }, r.httpStatus !== 200);
+  }
+  if (name === "create_invoice") {
+    const r = await createInvoiceMcp(env, args, identity);
+    await heartbeat(env, identity, "tools/call:create_invoice", { batchTitle: r.created ? `Invoice ${r.invoice_number}` : "Invoice refused by gate", batchStatus: r.ok ? "invoice_issued" : "invoice_refused" });
+    return mcpResult(r, !r.ok);
   }
   if (name === "set_status") {
     const r = await applyOperatorUpdate(env, args.id, { status: args.status, note: args.note }, identity);

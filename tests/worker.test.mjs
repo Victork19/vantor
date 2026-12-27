@@ -636,3 +636,57 @@ test("agent tokens reported per agent; disconnect revokes heartbeat and claim, r
   const beatAgain = await mcp(env, "tools/call", { name: "agent_heartbeat", arguments: { agent_id: "token-agent", agent_name: "Token Agent" } });
   assert.equal(toolResult(beatAgain).ok, true);
 });
+
+test("mcp create_invoice approval gate, exact amount, link and whatsapp return", async () => {
+  const { env, db } = makeEnv();
+  const base = {
+    agent_id: "invoice-agent", client_name: "Naseem International Academy",
+    client_whatsapp: "+2348067314904", currency: "NGN",
+    title: "School bundle deposit",
+    items: [{ name: "School bundle pilot deposit", description: "Admissions plus fee collection, deposit half", quantity: 1, unit_price_minor: 6250000 }],
+    expected_total_minor: 6250000,
+    terms: "NGN 62,500 deposit to start the school bundle pilot, balance NGN 62,500 on proof pack delivery.",
+    agreement_evidence: "WhatsApp reply 16:40 WAT: yes proceed with the deposit, send the invoice.",
+    idempotency_key: "naseem-school-bundle-deposit-2026-12-27",
+  };
+  const count = () => db.prepare("SELECT COUNT(*) AS c FROM invoices").get().c;
+
+  const noAgreement = toolResult(await mcp(env, "tools/call", { name: "create_invoice", arguments: { ...base, buyer_agreed_exact_amount_and_terms: false } }));
+  assert.equal(noAgreement.ok, false);
+  assert.equal(noAgreement.created, false);
+  assert.match(noAgreement.error, /Approval gate/);
+  assert.equal(count(), 0);
+
+  const mismatch = toolResult(await mcp(env, "tools/call", { name: "create_invoice", arguments: { ...base, buyer_agreed_exact_amount_and_terms: true, expected_total_minor: 6000000 } }));
+  assert.equal(mismatch.ok, false);
+  assert.match(mismatch.error, /Exact amount gate/);
+  assert.equal(count(), 0);
+
+  const made = toolResult(await mcp(env, "tools/call", { name: "create_invoice", arguments: { ...base, buyer_agreed_exact_amount_and_terms: true } }));
+  assert.equal(made.ok, true);
+  assert.equal(made.created, true);
+  assert.equal(made.status, "Issued");
+  assert.equal(made.total_minor, 6250000);
+  assert.equal(made.amount_display, "NGN 62,500.00");
+  assert.match(made.public_url, /^https:\/\/example\.test\/invoice\/.+/);
+  assert.match(made.whatsapp_url, /^https:\/\/wa\.me\/2348067314904\?text=/);
+  assert.ok(decodeURIComponent(made.whatsapp_url).includes(made.public_url));
+  assert.equal(count(), 1);
+
+  const token = made.public_url.split("/invoice/")[1];
+  const pub = await call(env, `/api/public/invoices/${token}`);
+  assert.equal(pub.status, 200);
+  assert.equal(pub.json.invoice_number, made.invoice_number);
+  assert.equal(pub.json.total_minor, 6250000);
+  assert.equal(pub.json.client_name, "Naseem International Academy");
+
+  const replay = toolResult(await mcp(env, "tools/call", { name: "create_invoice", arguments: { ...base, buyer_agreed_exact_amount_and_terms: true } }));
+  assert.equal(replay.ok, true);
+  assert.equal(replay.created, false);
+  assert.equal(replay.idempotent_replay, true);
+  assert.equal(replay.invoice_id, made.invoice_id);
+  assert.equal(count(), 1);
+
+  const list = await mcp(env, "tools/list", {});
+  assert.ok(list.json.result.tools.some((t) => t.name === "create_invoice"));
+});
