@@ -572,3 +572,9 @@ h1,h2,h3,.brand,.outcome-card h3,.work-name{font-family:var(--display);letter-sp
 
 /* Inline logo: transparent, exact bars, no img edge lines (Victor 27 Dec) */
 .mark{width:auto;height:36px;flex:none;display:block;background:none;box-shadow:none;padding:0;border-radius:0}
+
+/* Victor eye fix 27 Dec: work loop rows inset equally, never staggered */
+.hero-console{box-sizing:border-box;overflow:hidden}
+.console-rows{width:100%;margin:0;padding:0}
+.console-row{box-sizing:border-box;width:100%;margin:0!important;transform:none!important}
+@media(max-width:620px){.hero-console{padding:22px}.console-row{padding:16px}}

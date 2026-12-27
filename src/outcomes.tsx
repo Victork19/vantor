@@ -174,16 +174,11 @@ function LandingPage({ proof }: { proof?: React.ReactNode }) {
       <div className="hero-giant" aria-hidden="true">OUTCOMES</div>
       <div className="outcome-hero-copy">
         <h1><span className="hero-line"><span>Buy the outcome.</span></span><span className="hero-line"><span><em>Approve the work.</em></span></span></h1>
-        <p className="outcome-lede">Bounded pilots for the operational work stuck on your desk. We work the list you already hold, you approve every batch before anything sends, and proof lands as the work moves.</p>
+        <p className="outcome-lede">We work your list. You approve every batch. Proof lands.</p>
         <div className="outcome-actions">
           <a className="button button-dark" href="/outcomes/">See the outcomes</a>
           <a className="outcome-text-link" href="https://wa.me/2347041146044?text=Hello%20VantorCo%2C%20the%20manual%20work%20stuck%20on%20my%20desk%20is%3A%20" target="_blank" rel="noreferrer">Talk on WhatsApp</a>
         </div>
-        <ul className="outcome-hero-points">
-          <li>You approve every batch</li>
-          <li>Proof you can inspect</li>
-          <li>Deposit to start, balance on proof</li>
-        </ul>
       </div>
       <aside className="hero-console" aria-label="How an outcome pilot moves">
         <div className="console-head"><span>Work loop</span><span>Approval gated</span></div>
@@ -202,8 +197,7 @@ function LandingPage({ proof }: { proof?: React.ReactNode }) {
         <h2>The work is already<br /><em>on your desk.</em></h2>
       </div>
       <div className="landing-story-copy scroll-reveal">
-        <p>Parents who enquired and heard nothing back. Fees still unpaid halfway through term. Parcels that failed and turned into angry calls. Documents that block month-end close. Leads you paid for, gone cold.</p>
-        <p>If you or your staff are doing this by hand today, none of it needs another dashboard to stare at. It needs the list worked, in batches you approve, with proof you can check. That is the whole company.</p>
+        <p>Dead leads. Unpaid fees. Failed deliveries. Missing documents. Worked for you, approved by you, proven.</p>
         <a className="outcome-text-link landing-story-link" href="/outcomes/">See what can be removed from your desk</a>
       </div>
     </section>
