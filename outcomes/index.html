@@ -7,6 +7,7 @@
 <meta name="description" content="Five done-for-you outcome pilots. Admissions follow up, fee collection, delivery recovery, document chase, dead list revival. You approve every batch. Proof uploaded.">
 <meta property="og:title" content="VantorCo Outcomes: buy the outcome, approve the work">
 <meta property="og:description" content="Pick an outcome. We work your list. You approve every message before it sends, and proof is uploaded as work lands.">
+<meta name="vantor-api-base" content="%VITE_API_BASE_URL%">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Outfit:wght@300;400;500;600;700&display=swap');
 :root{
@@ -172,7 +173,7 @@ textarea{min-height:130px;resize:vertical}
 // time into outcomes/index.html and points at the existing desk Worker
 // (workers.dev), which holds the Bachs secrets. Empty means same origin,
 // which is correct when this page is served by that Worker itself.
-const API_BASE = ("%VITE_API_BASE_URL%".startsWith("%") ? "" : "%VITE_API_BASE_URL%").replace(/\/$/, "");
+const API_BASE = (document.querySelector('meta[name="vantor-api-base"]')?.getAttribute('content') || '').trim().replace(/\/$/, "");
 const api = (path) => API_BASE + path;
 const OFFERS = [
  {slug:"admissions",rank:1,name:"Admissions Push Pilot",outcome:"Every parent enquiry answered, followed up, and pushed to a school tour.",buyer:"Private school proprietors and registrars",pain:"A parent enquires, nobody follows up twice, and the child enrols at the school that replied. One empty seat is a full year of fees lost.",scope:"14 days, up to 100 parent enquiries your school lawfully holds",pilotDisplay:"₦75,000",depositDisplay:"₦37,500",subDisplay:"₦100,000 to ₦150,000",subNote:"per month in admissions season",included:["Enquiry list cleaned and segmented by class","3 follow up touches per parent, drafted for your approval","Replies triaged daily","Tour invites sent spaced, no shows re-invited once","End of pilot proof pack"],notIncluded:["Advertising or bought parent lists","Promising enrolments","Fee collection, that is the Fee Collection pilot"],proof:["Enquiries contacted","Replies received","Tours booked","Tours attended","Still warm list with next action per parent"],youSupply:"Your enquiry list: parent name, contact, class sought, date of enquiry, how it arrived. No list, no pilot.",bundle:true},
