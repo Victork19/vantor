@@ -229,7 +229,7 @@ function SignatureDemo() {
       <p>This is the loop every pilot runs. <strong>Interactive demo:</strong> tap Approve and watch the gate work. Nothing sends, no list is touched.</p>
     </div>
     <div className={`demo-cards ${approved ? 'is-approved' : ''}`}>
-      <article className="demo-card scroll-reveal">
+      <article className="demo-card">
         <div className="demo-card-top"><span className="stage-number">01</span><em>Queued</em></div>
         <h3>Hand over the list.</h3>
         <div className="demo-inner">
@@ -238,7 +238,7 @@ function SignatureDemo() {
           <div className="demo-row"><span>Duplicates removed</span><b>6</b></div>
         </div>
       </article>
-      <article className="demo-card demo-card-approve scroll-reveal" aria-label="Interactive demo: approve the batch">
+      <article className="demo-card demo-card-approve" aria-label="Interactive demo: approve the batch">
         <div className="demo-card-top"><span className="stage-number">02</span><em>{approved ? 'Approved' : 'Waiting on you'}</em></div>
         <h3>Approve the batch.</h3>
         <div className="demo-inner">
@@ -248,9 +248,9 @@ function SignatureDemo() {
         </div>
         {approved
           ? <p className="demo-stamp" role="status">Approved. Batch released.</p>
-          : <button type="button" className="button button-dark demo-approve" onClick={() => setApproved(true)}>Approve this batch</button>}
+          : <><button type="button" className="button button-dark demo-approve" onClick={() => setApproved(true)}>Approve this batch</button><p className="demo-approve-note">Demo only. In a real pilot, nothing sends until you tap this.</p></>}
       </article>
-      <article className="demo-card demo-card-proof scroll-reveal">
+      <article className="demo-card demo-card-proof">
         <div className="demo-card-top"><span className="stage-number">03</span><em>{approved ? 'Proof live' : 'Locked'}</em></div>
         <h3>Receive the proof.</h3>
         <div className="demo-inner">
@@ -311,13 +311,46 @@ function CatalogPage({ offers, bundle, onNavigate }: { offers: Offer[]; bundle: 
       <div className="hero-orb hero-orb-a" aria-hidden="true" />
       <div className="hero-grid" aria-hidden="true" />
       <div className="catalog-hero-copy">
-        <h1><span className="hero-line"><span>One flagship.</span></span><span className="hero-line"><span><em>Schools first.</em></span></span></h1>
-        <p className="outcome-lede">VantorCo is an outcome-delivery company, not a marketplace of everything. We start where the pain is clearest: school admissions. Fixed price, your approval on every batch, proof you own.</p>
+        <h1><span className="hero-line"><span>One flagship.</span></span><span className="hero-line"><span><em>Attended inspections.</em></span></span></h1>
+        <p className="outcome-lede">VantorCo is an outcome-delivery company, not a marketplace of everything. Flagship: qualified buyers who actually attend site inspections. Your approval on every batch, proof you own.</p>
       </div>
     </section>
     <section className="outcome-catalog" id="outcomes">
       <div className="flag-grid">
-        {flagship && <FlagshipCard offer={flagship} onNavigate={onNavigate} flagship />}
+        <article className="flag-card is-flagship">
+          <div className="flag-top"><span className="flag-tag">Flagship · Real estate</span><span className="flag-scope">Developers and registered agents</span></div>
+          <h3>Attended Inspections</h3>
+          <p className="flag-pain">Enquiries come in. Nobody qualifies them. Inspection day, the buyer does not show.</p>
+          <p className="flag-relief">Every enquiry answered fast, qualified, booked, reminded, and no-shows recovered. You pay for buyers who attend, not messages sent.</p>
+          <div className="flag-price"><div><span>Priced</span><strong>Per attended inspection</strong></div><div><span>Deposit</span><b>Agreed before work</b></div><div><span>Proof</span><b>Attendance ledger</b></div></div>
+          <div className="flag-actions">
+            <a className="button button-dark" href="https://wa.me/2347041146044?text=Hello%20VantorCo%2C%20we%20sell%20property%20and%20our%20inspection%20problem%20is%3A%20" target="_blank" rel="noreferrer">Talk on WhatsApp</a>
+          </div>
+          <div className="acc-stack">
+            <Accordion title="What the alternative costs"><p>Agencies package ads, listing pages and follow-up at ₦250,000 to ₦950,000 a month. Qualified leads benchmark at ₦5,000 to ₦25,000 each, attended or not. Commission on a sale runs 5 to 10 percent. We price the attended inspection itself, agreed with you before work starts.</p></Accordion>
+            <Accordion title="What we do"><ul><li>Enquiries answered and qualified against your criteria</li><li>Inspection slots booked and reminded</li><li>No-shows recovered and rebooked once</li><li>Attendance ledger you own</li></ul></Accordion>
+            <Accordion title="What we never do"><ul className="negative"><li>Act as your estate agent or negotiate price</li><li>Hold client money</li><li>Message people who never enquired</li></ul></Accordion>
+          </div>
+        </article>
+        <article className="flag-card">
+          <div className="flag-top"><span className="flag-tag">Proof lane · Ecommerce</span><span className="flag-scope">WhatsApp sellers with ad spend</span></div>
+          <h3>WhatsApp Recovery</h3>
+          <p className="flag-pain">Ads bring enquiries. Chats go silent, carts abandon, COD orders fail at the door.</p>
+          <p className="flag-relief">Silent enquiries followed up, abandoned buyers returned, COD confirmed before dispatch. A weekly recovered-revenue ledger.</p>
+          <div className="flag-price"><div><span>Priced</span><strong>On recovered paid orders</strong></div><div><span>Deposit</span><b>Agreed before work</b></div><div><span>Proof</span><b>Recovered-revenue ledger</b></div></div>
+          <div className="flag-actions">
+            <a className="button button-dark" href="https://wa.me/2347041146044?text=Hello%20VantorCo%2C%20we%20sell%20on%20WhatsApp%20and%20our%20recovery%20problem%20is%3A%20" target="_blank" rel="noreferrer">Talk on WhatsApp</a>
+          </div>
+          <div className="acc-stack">
+            <Accordion title="What the alternative costs"><p>Recovery tools charge ₦29,000 to ₦300,000 a month whether orders recover or not. Failed COD deliveries run an estimated 20 to 40 percent by category, and every one burns rider cost twice.</p></Accordion>
+            <Accordion title="What we do"><ul><li>Dead enquiries and abandoned carts followed up in approved batches</li><li>COD orders confirmed before rider dispatch</li><li>Opt-outs honoured, consent source stored</li></ul></Accordion>
+            <Accordion title="What we never do"><ul className="negative"><li>Message bought or scraped lists</li><li>Discount in your name without approval</li><li>Promise a recovery rate</li></ul></Accordion>
+          </div>
+        </article>
+      </div>
+      <div className="also-head"><h2>Schools, third.</h2><p>Termly revenue desk: fewer empty seats, fees in earlier.</p></div>
+      <div className="flag-grid">
+        {flagship && <FlagshipCard offer={flagship} onNavigate={onNavigate} />}
         {schoolSecond && <FlagshipCard offer={schoolSecond} onNavigate={onNavigate} />}
       </div>
       <a className="bundle-strip" href="#/start/school-bundle" onClick={() => onNavigate('#/start/school-bundle')}>
@@ -404,7 +437,7 @@ function StatusPage({ onNavigate }: { onNavigate: (hash: string) => void }) {
   useEffect(() => { void refresh() }, [])
   const decide = async (decision: string) => { const response = await fetch(api('/api/outcomes/approve'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, token, decision }) }); const data = await response.json(); if (!response.ok || !data.ok) { setError(data.error || 'Could not record your decision.'); return } setEntry(data.entry) }
   const resume = async () => { const response = await fetch(api('/api/outcomes/checkout/resume'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, token }) }); const data = await response.json(); if (data.checkout_url) window.location.assign(data.checkout_url); else setError(data.error || 'Checkout could not be opened.') }
-  return <main className="outcome-page"><div className="outcome-page-inner"><a className="outcome-back" href="#/" onClick={() => onNavigate('#/')}>Marketplace</a><div className="outcome-detail-head"><h1>Your pilot,<br /><em>in motion.</em></h1><p>Agent working, your approval, proof uploaded. This page is your dashboard.</p></div>{loading ? <div className="outcome-state">Loading your pilot…</div> : error ? <div className="outcome-state error" role="alert">{error}<button className="button button-dark" onClick={refresh}>Try again</button></div> : !entry ? <div className="outcome-state">No pilot found on this device yet.<button className="button button-dark" onClick={() => onNavigate('#outcomes')}>Choose an outcome</button></div> : <div className="status-layout"><section className="status-main"><div className="status-top"><span className="status-pill">{entry.statusLabel}</span><button className="outcome-refresh" onClick={refresh}>Refresh</button></div><h2>{entry.offerName}</h2><p>{entry.business} · pilot {entry.pilotDisplay} · deposit {entry.depositDisplay}</p><div className="status-track">{['In queue', 'Agent working', 'Your approval', 'Proof uploaded'].map((label, index) => <div className={index <= (entry.status === 'queued' ? 0 : entry.status === 'agent_working' || entry.status === 'needs_info' ? 1 : entry.status === 'awaiting_approval' || entry.status === 'rejected_by_user' ? 2 : 3) ? 'on' : ''} key={label}><b>0{index + 1}</b>{label}</div>)}</div>{(entry.status === 'awaiting_payment' || entry.status === 'payment_failed') && <div className="status-callout"><h3>Deposit not paid yet.</h3><p>Your pilot starts once the deposit is verified.</p><button className="button button-dark" onClick={resume}>Pay deposit now</button></div>}{entry.preparedBatch && <div className="status-callout"><h3>Prepared for your approval: {entry.preparedBatch.title}</h3><p>{entry.preparedBatch.summary}</p>{entry.status === 'awaiting_approval' && <div className="status-actions"><button className="button button-dark" onClick={() => decide('approve')}>Approve this batch</button><button className="button button-quiet" onClick={() => decide('reject')}>Reject</button></div>}</div>}<h3 className="proof-heading">Proof</h3>{entry.proof?.length ? entry.proof.map((proof: any) => <article className="proof-row" key={`${proof.title}-${proof.uploadedAt}`}><b>{proof.title}</b><span>{new Date(proof.uploadedAt).toLocaleString()}</span><p>{proof.detail}</p>{proof.link && <a href={proof.link} target="_blank" rel="noreferrer">Open proof</a>}</article>) : <p className="outcome-state small">No proof uploaded yet. It lands here as work is done.</p>}</section></div>}</div></main>
+  return <main className="outcome-page"><div className="outcome-page-inner"><a className="outcome-back" href="#/" onClick={() => onNavigate('#/')}>Marketplace</a><div className="outcome-detail-head"><h1>Your pilot,<br /><em>in motion.</em></h1><p>Agent working, your approval, proof uploaded. This page is your dashboard.</p></div>{loading ? <div className="outcome-state">Loading your pilot…</div> : error ? <div className="outcome-state error" role="alert">{error}<button className="button button-dark" onClick={refresh}>Try again</button></div> : !entry ? <div className="outcome-state">No pilot found on this device yet.<button className="button button-dark" onClick={() => onNavigate('#outcomes')}>Choose an outcome</button></div> : <div className="status-layout"><section className="status-main"><div className="status-top"><span className="status-pill">{entry.statusLabel}</span><button className="outcome-refresh" onClick={refresh}>Refresh</button></div><h2>{entry.offerName}</h2><p>{entry.business} · pilot {entry.pilotDisplay} · deposit {entry.depositDisplay}</p><div className="status-track">{['In queue', 'Agent working', 'Your approval', 'Proof uploaded'].map((label, index) => <div className={index <= (entry.status === 'queued' ? 0 : entry.status === 'agent_working' || entry.status === 'needs_info' ? 1 : entry.status === 'awaiting_approval' || entry.status === 'rejected_by_user' ? 2 : 3) ? 'on' : ''} key={label}><b>0{index + 1}</b>{label}</div>)}</div>{(entry.status === 'awaiting_payment' || entry.status === 'payment_failed') && <div className="status-callout"><h3>Deposit not paid yet.</h3><p>Your pilot starts once the deposit is verified.</p><button className="button button-dark" onClick={resume}>Pay deposit now</button></div>}{entry.preparedBatch && <div className="status-callout"><h3>Prepared for your approval: {entry.preparedBatch.title}</h3><p>{entry.preparedBatch.summary}</p>{entry.status === 'awaiting_approval' && <div className="status-actions"><button className="button button-dark" onClick={() => decide('approve')}>Approve this batch</button><p className="demo-approve-note">Demo only. In a real pilot, nothing sends until you tap this.</p><button className="button button-quiet" onClick={() => decide('reject')}>Reject</button></div>}</div>}<h3 className="proof-heading">Proof</h3>{entry.proof?.length ? entry.proof.map((proof: any) => <article className="proof-row" key={`${proof.title}-${proof.uploadedAt}`}><b>{proof.title}</b><span>{new Date(proof.uploadedAt).toLocaleString()}</span><p>{proof.detail}</p>{proof.link && <a href={proof.link} target="_blank" rel="noreferrer">Open proof</a>}</article>) : <p className="outcome-state small">No proof uploaded yet. It lands here as work is done.</p>}</section></div>}</div></main>
 }
 
 function OperatorPage() {

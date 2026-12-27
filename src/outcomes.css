@@ -557,3 +557,12 @@ h1,h2,h3,.brand,.outcome-card h3,.work-name{font-family:var(--display);letter-sp
 @media(max-width:1020px){.demo-cards{grid-template-columns:1fr;max-width:640px}.demo-head{grid-template-columns:1fr;gap:28px}}
 @media(max-width:620px){.demo-card{padding:24px}.signature-demo{padding:72px 20px}}
 .mark i:nth-child(1){background:var(--acid)}
+
+/* Demo cards final (Victor, 27 Dec 2026): no reveal offset, no hover lift,
+   no stagger. Three equal cards, one obvious button. */
+.demo-card{transform:none!important;transition:border-color .3s ease,box-shadow .3s ease}
+.demo-card:hover{transform:none!important}
+.demo-approve{background:var(--acid);color:var(--ink);border:2px solid var(--ink);font-weight:750;font-size:16px;padding:18px 26px;border-radius:999px;box-shadow:0 12px 28px rgba(23,25,23,.18)}
+.demo-approve:hover{background:#e9ffa1}
+.demo-approve:active{transform:translateY(1px)}
+.demo-approve-note{margin:12px 0 0;text-align:center;font-size:13px;color:#555950}
