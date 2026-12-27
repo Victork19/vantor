@@ -1,5 +1,50 @@
-import { handleOutcomes, outcomesPaymentEvent } from './outcomes.js'
+import { handleOutcomes, outcomesPaymentEvent, checkRateLimit, readJsonBody, MCP_TOOL_NAMES } from './outcomes.js'
 const json = (data, status = 200, extra = {}) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', ...extra } })
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://api.fontshare.com https://fonts.googleapis.com; font-src 'self' data: https://cdn.fontshare.com https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://vantor.ukovictor8.workers.dev; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+}
+const withSecurityHeaders = (response) => {
+  const headers = new Headers(response.headers)
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value)
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+}
+// CORS allowlist: the configured frontend and this Worker's own origin.
+// Never '*' with credentials.
+function corsFor(request, env) {
+  const url = new URL(request.url)
+  const allowed = new Set([url.origin])
+  if (env.FRONTEND_ORIGIN) allowed.add(env.FRONTEND_ORIGIN.replace(/\/$/, ''))
+  const origin = request.headers.get('Origin') || ''
+  const headers = {
+    'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-operator-key, x-vantor-desk',
+    Vary: 'Origin',
+  }
+  if (origin && allowed.has(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin
+    headers['Access-Control-Allow-Credentials'] = 'true'
+  }
+  return { cors: headers, allowedOrigins: allowed }
+}
+// CSRF (H1): cookie-authenticated mutations need an allowlisted Origin
+// and the custom desk header a cross-site form cannot set. Bearer-token
+// API calls are not cookie-authenticated and skip this.
+function csrfBlocked(request, allowedOrigins) {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return false
+  const hasCookie = (request.headers.get('Cookie') || '').includes(`${cookieName}=`)
+  if (!hasCookie) return false
+  const origin = request.headers.get('Origin') || ''
+  if (origin && !allowedOrigins.has(origin)) return true
+  if (request.headers.get('x-vantor-desk') !== '1') return true
+  const contentType = request.headers.get('Content-Type') || ''
+  if (!contentType.includes('application/json')) return true
+  return false
+}
 const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 const unb64 = (value) => { const normalized = value.replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(normalized + '='.repeat((4 - normalized.length % 4) % 4)), (char) => char.charCodeAt(0)) }
 const bytes = (value) => new TextEncoder().encode(value)
@@ -22,7 +67,23 @@ async function sessionFor(request, env) {
   if (!raw || !env.SESSION_SECRET) return null
   const [payload, signature] = raw.split('.')
   if (!payload || !equal(await hmac(payload, env.SESSION_SECRET), signature)) return null
-  try { const data = JSON.parse(new TextDecoder().decode(unb64(payload))); return data.exp > Date.now() ? data : null } catch { return null }
+  let data
+  try { data = JSON.parse(new TextDecoder().decode(unb64(payload))) } catch { return null }
+  if (!(data.exp > Date.now())) return null
+  // M4: server-side session record; logout/revocation kills the cookie.
+  // Pre-0013 cookies have no jti and are refused once the table exists.
+  if (env.DB) {
+    try {
+      const row = data.jti
+        ? await env.DB.prepare('SELECT revoked_at, expires_at FROM admin_sessions WHERE jti = ?').bind(data.jti).first()
+        : null
+      const table = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'admin_sessions'").first()
+      if (Number(table?.count || 0) === 1) {
+        if (!row || row.revoked_at || Date.parse(row.expires_at) <= Date.now()) return null
+      }
+    } catch { return null }
+  }
+  return data
 }
 async function adminOnly(request, env) { return (await sessionFor(request, env)) ? null : json({ error: 'Unauthorized' }, 401) }
 function passwordHashLooksValid(env) {
@@ -35,15 +96,19 @@ function adminPasswordConfigured(env) {
   return Boolean(configuredValue(env.ADMIN_PASSWORD)) || passwordHashLooksValid(env)
 }
 function sessionLifetimeSeconds(env) {
-  const requestedDays = Number(configuredValue(env.SESSION_MAX_AGE_DAYS) || 30)
-  const days = Number.isFinite(requestedDays) ? Math.min(365, Math.max(1, requestedDays)) : 30
+  const requestedDays = Number(configuredValue(env.SESSION_MAX_AGE_DAYS) || 7)
+  const days = Number.isFinite(requestedDays) ? Math.min(30, Math.max(1, requestedDays)) : 7
   return Math.round(days * 24 * 60 * 60)
 }
 async function verifyPassword(password, env) {
   try {
-    const configuredPassword = configuredValue(env.ADMIN_PASSWORD)
-    if (configuredPassword) return equal(password, configuredPassword)
+    // Hash wins when both are configured; plaintext is legacy fallback only.
+    // Remove ADMIN_PASSWORD from the Worker secrets once the hash is set.
     const parts = configuredValue(env.ADMIN_PASSWORD_HASH).split('$')
+    if (!(parts.length === 4 && parts[0] === 'pbkdf2')) {
+      const configuredPassword = configuredValue(env.ADMIN_PASSWORD)
+      return configuredPassword ? equal(password, configuredPassword) : false
+    }
     if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
     const [, iterations, salt, expected] = parts
     const count = Number(iterations)
@@ -117,7 +182,7 @@ async function getPublicInvoice(env, rawToken) {
 function shapePublicInvoice(invoice) {
   return {
     invoice_number: invoice.invoice_number, status: invoice.status,
-    client_name: invoice.client_name, client_email: invoice.client_email,
+    client_name: invoice.client_name,
     title: invoice.title, description: invoice.description,
     issue_date: invoice.issue_date, due_date: invoice.due_date, currency: invoice.currency,
     subtotal_minor: Number(invoice.subtotal_minor), discount_minor: Number(invoice.discount_minor),
@@ -130,10 +195,13 @@ function shapePublicInvoice(invoice) {
     })),
   }
 }
-async function checkout(request, env, origin) {
-  const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-operator-key', Vary: 'Origin' }
+async function checkout(request, env, origin, cors) {
   if (!env.DB || !env.BACHS_API_KEY) return json({ error: 'Payment provider is not configured' }, 503, cors)
-  const body = await request.json().catch(() => null); const invoice = await getPublicInvoice(env, body?.token)
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown'
+  if (!(await checkRateLimit(env, 'invoice-checkout', ip, 20, 3600))) return json({ error: 'Too many checkout attempts. Wait a little and try again.' }, 429, { ...cors, 'Retry-After': '60' })
+  const parsed = await readJsonBody(request, 16384)
+  const body = parsed.error ? null : parsed.body
+  const invoice = await getPublicInvoice(env, body?.token)
   if (!invoice || invoice.status === 'Draft' || invoice.status === 'Cancelled') return json({ error: 'Invoice is not payable' }, 400, cors)
   const amount = Number(invoice.total_minor) - Number(invoice.paid_minor); if (amount <= 0) return json({ error: 'Invoice is already paid' }, 400, cors)
   const reference = `vco_${id().replaceAll('-', '')}`
@@ -155,22 +223,29 @@ async function bachsWebhook(request, env) {
   const raw = await request.text(); if (!await validWebhook(request, raw, env)) return new Response('Invalid signature', { status: 400 })
   let body; try { body = JSON.parse(raw) } catch { return new Response('Invalid payload', { status: 400 }) }
   const event = body.data || {}; if (!env.DB || !body.id) return new Response('Accepted', { status: 200 })
-  try { await env.DB.prepare('INSERT INTO payment_events (id, provider_event_id, event_type, payload_json, verified) VALUES (?, ?, ?, ?, 1)').bind(id(), body.id, body.type || 'unknown', JSON.stringify(body)).run() } catch { return new Response('Accepted', { status: 200 }) }
-  await outcomesPaymentEvent(env, body, event)
-  const payment = await env.DB.prepare('SELECT * FROM payments WHERE provider_reference = ? OR payment_reference = ?').bind(event.checkout_id || '', event.reference || '').first(); if (!payment) return new Response('Accepted', { status: 200 })
-  if (body.type === 'collection.succeeded' && event.status === 'SUCCEEDED' && Math.round(Number(event.amount) * 100) === Number(payment.amount_minor) && event.currency === payment.currency) await env.DB.prepare("UPDATE payments SET status = 'Successful', successful_at = CURRENT_TIMESTAMP WHERE id = ?").bind(payment.id).run()
-  if (body.type === 'collection.failed') await env.DB.prepare("UPDATE payments SET status = 'Failed', failed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Pending'").bind(payment.id).run()
+  // Process first, record after. Every state change below is conditional
+  // and idempotent, so a Bachs retry after a 500 safely replays. The old
+  // order (record, swallow insert errors) could silently lose a payment.
+  try {
+    await outcomesPaymentEvent(env, body, event)
+    const payment = await env.DB.prepare('SELECT * FROM payments WHERE provider_reference = ? OR payment_reference = ?').bind(event.checkout_id || '', event.reference || '').first()
+    if (payment) {
+      if (body.type === 'collection.succeeded' && event.status === 'SUCCEEDED' && Math.round(Number(event.amount) * 100) === Number(payment.amount_minor) && event.currency === payment.currency) await env.DB.prepare("UPDATE payments SET status = 'Successful', successful_at = CURRENT_TIMESTAMP WHERE id = ?").bind(payment.id).run()
+      if (body.type === 'collection.failed') await env.DB.prepare("UPDATE payments SET status = 'Failed', failed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Pending'").bind(payment.id).run()
+    }
+    await env.DB.prepare('INSERT OR IGNORE INTO payment_events (id, provider_event_id, event_type, payload_json, verified) VALUES (?, ?, ?, ?, 1)').bind(id(), body.id, body.type || 'unknown', JSON.stringify(body)).run()
+  } catch {
+    return new Response('Processing failed; please retry', { status: 500 })
+  }
   return new Response('Accepted', { status: 200 })
 }
 async function listInvoices(env) {
   const rows = await env.DB.prepare("SELECT i.*, c.name AS client_name, c.email AS client_email, COALESCE((SELECT SUM(amount_minor) FROM payments p WHERE p.invoice_id = i.id AND p.status = 'Successful'), 0) AS paid_minor FROM invoices i JOIN clients c ON c.id = i.client_id ORDER BY i.created_at DESC").all()
   return Promise.all(rows.results.map(async (row) => {
-    if (!row.public_token && row.status !== 'Draft' && row.status !== 'Cancelled') {
-      const rawToken = id(); const tokenHash = await sha256(rawToken)
-      await env.DB.prepare('UPDATE invoices SET public_token = ?, public_token_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(rawToken, tokenHash, row.id).run()
-      row = { ...row, public_token: rawToken }
-    }
-    return { ...row, items: (await env.DB.prepare('SELECT name, description, quantity, unit_price_minor, line_total_minor FROM invoice_items WHERE invoice_id = ? ORDER BY position').bind(row.id).all()).results }
+    // M1: token plaintext and hash never leave in the admin list. The Desk
+    // copies a link through public-link, which rotates and returns it once.
+    const { public_token, public_token_hash, ...safe } = row
+    return { ...safe, items: (await env.DB.prepare('SELECT name, description, quantity, unit_price_minor, line_total_minor FROM invoice_items WHERE invoice_id = ? ORDER BY position').bind(row.id).all()).results }
   }))
 }
 async function createInvoice(request, env) {
@@ -180,19 +255,20 @@ async function createInvoice(request, env) {
   const subtotal = items.reduce((sum, item) => sum + item.line, 0); const discount = minorUnits(body.discount || 0); const tax = minorUnits(body.tax || 0); const charges = minorUnits(body.charges || 0); const total = Math.max(0, subtotal - discount + tax + charges); const number = body.number || `VCO-${new Date(body.issueDate || Date.now()).getFullYear()}-${Date.now().toString().slice(-6)}`
   await env.DB.batch([
     env.DB.prepare('INSERT INTO clients (id, name, email) VALUES (?, ?, ?)').bind(clientId, body.client, body.email || null),
-    env.DB.prepare('INSERT INTO invoices (id, invoice_number, client_id, public_token_hash, public_token, issue_date, due_date, currency, title, description, notes, subtotal_minor, discount_minor, tax_minor, charges_minor, total_minor, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(invoiceId, number, clientId, tokenHash, rawToken, body.issueDate, body.dueDate, currency, body.title || null, body.description || null, body.notes || null, subtotal, discount, tax, charges, total, body.status === 'Issued' ? 'Issued' : 'Draft'),
+    env.DB.prepare('INSERT INTO invoices (id, invoice_number, client_id, public_token_hash, public_token, issue_date, due_date, currency, title, description, notes, subtotal_minor, discount_minor, tax_minor, charges_minor, total_minor, status) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(invoiceId, number, clientId, tokenHash, body.issueDate || new Date().toISOString().slice(0, 10), body.dueDate || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10), currency, body.title || null, body.description || null, body.notes || null, subtotal, discount, tax, charges, total, body.status === 'Issued' ? 'Issued' : 'Draft'),
     ...items.map((item, index) => env.DB.prepare('INSERT INTO invoice_items (id, invoice_id, position, name, description, quantity, unit_price_minor, line_total_minor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id(), invoiceId, index, item.name, item.description, item.quantity, item.unit, item.line)),
   ])
   return json({ id: invoiceId, number, token: rawToken, status: body.status === 'Issued' ? 'Issued' : 'Draft' })
 }
 async function publicLink(request, env, invoiceId) {
   const error = await adminOnly(request, env); if (error) return error
-  const invoice = await env.DB.prepare('SELECT id, status, public_token FROM invoices WHERE id = ?').bind(invoiceId).first()
+  const invoice = await env.DB.prepare('SELECT id, status FROM invoices WHERE id = ?').bind(invoiceId).first()
   if (!invoice || invoice.status === 'Draft' || invoice.status === 'Cancelled') return json({ error: 'Invoice is not available for public sharing' }, 400)
-  if (invoice.public_token) return json({ token: invoice.public_token })
+  // Hash-only storage (M1): copying a link rotates it. Any previously
+  // copied link stops working; send the buyer the fresh one.
   const rawToken = id(); const tokenHash = await sha256(rawToken)
-  await env.DB.prepare('UPDATE invoices SET public_token = ?, public_token_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(rawToken, tokenHash, invoiceId).run()
-  return json({ token: rawToken })
+  await env.DB.prepare('UPDATE invoices SET public_token = NULL, public_token_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(tokenHash, invoiceId).run()
+  return json({ token: rawToken, rotated: true })
 }
 
 function shapeSettings(row) {
@@ -238,47 +314,34 @@ async function saveSettings(request, env, cors) {
 
 async function mcpConnection(request, env, cors) {
   const error = await adminOnly(request, env); if (error) return error
-  if (!env.OPERATOR_KEY) return json({ error: 'OPERATOR_KEY is not configured on the Worker yet.' }, 503, cors)
+  // No secret here any more (C1). Each agent gets its own scoped credential
+  // from POST /api/agents/credentials; the pack is returned once at issue.
   const url = `${new URL(request.url).origin}/mcp`
-  const config = JSON.stringify({
-    mcpServers: {
-      vantorco: {
-        url,
-        headers: { Authorization: `Bearer ${env.OPERATOR_KEY}` },
-      },
-    },
-  }, null, 2)
-  const prompt = [
-    'Connect to the VantorCo Outcomes MCP server and work the queue end to end.',
-    '',
-    `MCP endpoint: ${url}`,
-    `Authorization: Bearer ${env.OPERATOR_KEY}`,
-    '',
-    'Use a stable agent_id and agent_name on every call so you appear in the VantorCo Desk.',
-    'First call agent_heartbeat, then claim_next to claim one paid order.',
-    'Prepare the work as a batch with prepare_batch. Nothing sends to the buyer list before buyer approval.',
-    'After approval and delivery, upload_proof with concrete evidence, then release_order.',
-    'Heartbeat every few minutes while working, reporting cumulative tokens_spent_total plus input_tokens_total and output_tokens_total when you can read them, never estimated. If no work is available, say so plainly and stop.',
-    'For a direct client sale agreed on WhatsApp, use create_invoice only after the buyer agrees the exact amount and exact terms, pass the agreement evidence, and send back the returned public_url or whatsapp_url. Never create an invoice before that agreement.',
-    'Never invent proof, never mark payment states, and never work an order claimed by another agent.',
-  ].join('\n')
-  const pack = [
-    'VANTORCO AGENT CONNECTION PACK',
-    '',
-    'MCP config JSON:',
-    config,
-    '',
-    'Agent prompt:',
-    prompt,
-  ].join('\n')
-  const tools = ['list_outcomes', 'queue_list', 'queue_get', 'claim_next', 'claim_order', 'release_order', 'prepare_batch', 'upload_proof', 'set_status', 'create_invoice', 'agent_heartbeat', 'agents_list']
-  return json({ ok: true, url, config, prompt, pack, tools }, 200, cors)
+  return json({
+    ok: true, url, tools: MCP_TOOL_NAMES,
+    note: 'Issue a per-agent credential below. The connection pack with its token is shown once; disconnecting the agent revokes it everywhere.',
+  }, 200, cors)
 }
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url); const origin = env.FRONTEND_ORIGIN || '*'; const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-operator-key', Vary: 'Origin' }
+    return withSecurityHeaders(await handleRequest(request, env))
+  },
+}
+
+async function handleRequest(request, env) {
+    const url = new URL(request.url)
+    const origin = (env.FRONTEND_ORIGIN || url.origin).replace(/\/$/, '')
+    const { cors, allowedOrigins } = corsFor(request, env)
     if (request.method === 'OPTIONS' && (url.pathname.startsWith('/api/') || url.pathname === '/mcp')) return new Response(null, { status: 204, headers: cors })
+    // H1 CSRF: cookie-authenticated mutations from a foreign origin or
+    // without the desk header never reach a handler.
+    if (csrfBlocked(request, allowedOrigins)) return json({ error: 'Cross-site request blocked.' }, 403, cors)
+    // Buyer browser posts: an Origin header, when present, must be ours.
+    if (request.method === 'POST' && ['/api/outcomes/checkout', '/api/outcomes/checkout/resume', '/api/outcomes/promo/validate', '/api/outcomes/approve', '/api/payments/checkout', '/api/auth/login'].includes(url.pathname)) {
+      const requestOrigin = request.headers.get('Origin') || ''
+      if (requestOrigin && !allowedOrigins.has(requestOrigin)) return json({ error: 'Cross-site request blocked.' }, 403, cors)
+    }
     if (url.pathname === '/api/health' && request.method === 'GET') { const detail = { worker: 'ok', version: buildVersion, database: 'missing', bachs: env.BACHS_API_KEY ? 'configured' : 'missing' }; if (env.DB) { try { const result = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('invoices','payments','payment_events')").first(); detail.database = Number(result?.count || 0) === 3 ? 'connected' : 'incomplete' } catch { detail.database = 'error' } } const healthy = detail.database === 'connected' && detail.bachs === 'configured'; const isAdmin = Boolean(await sessionFor(request, env)); return json(isAdmin ? { ok: healthy, ...detail } : { ok: healthy, version: buildVersion }, healthy ? 200 : 503, cors) }
     if (url.pathname === '/api/auth/status' && request.method === 'GET') return json({ ok: true, configured: Boolean(configuredValue(env.ADMIN_EMAIL) && configuredValue(env.SESSION_SECRET) && adminPasswordConfigured(env)) }, 200, cors)
     if (url.pathname === '/api/auth/login' && request.method === 'POST') {
@@ -289,19 +352,37 @@ export default {
       const throttleKey = await loginThrottleKey(request, submittedEmail)
       const retryAfter = await loginRetryAfterSeconds(env, throttleKey)
       if (retryAfter > 0) return json({ error: 'Too many failed sign-in attempts. Try again later.' }, 429, { ...cors, 'Retry-After': String(retryAfter) })
+      const loginIp = request.headers.get('cf-connecting-ip') || 'unknown'
+      if (!(await checkRateLimit(env, 'login-ip', loginIp, 30, 900))) return json({ error: 'Too many sign-in attempts. Try again later.' }, 429, { ...cors, 'Retry-After': '900' })
       const emailMatches = equal(submittedEmail, configuredEmail)
       const passwordMatches = await verifyPassword(String(body.password ?? ''), env)
       if (!emailMatches || !passwordMatches) { await recordLoginFailure(env, throttleKey); return json({ error: 'Invalid credentials' }, 401, cors) }
       await clearLoginFailures(env, throttleKey)
       const maxAge = sessionLifetimeSeconds(env)
-      const payload = b64(bytes(JSON.stringify({ sub: 'admin', exp: Date.now() + maxAge * 1000 })))
+      const jti = id()
+      const expiresAt = new Date(Date.now() + maxAge * 1000).toISOString()
+      try {
+        if (env.DB) await env.DB.prepare('INSERT INTO admin_sessions (jti, expires_at) VALUES (?, ?)').bind(jti, expiresAt).run()
+      } catch { /* pre-0013: stateless until migration lands */ }
+      const payload = b64(bytes(JSON.stringify({ sub: 'admin', jti, exp: Date.now() + maxAge * 1000 })))
       const signature = await hmac(payload, env.SESSION_SECRET)
       return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=${payload}.${signature}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${maxAge}` })
     }
-    if (url.pathname === '/api/auth/logout' && request.method === 'POST') return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0` })
+    if (url.pathname === '/api/auth/logout' && request.method === 'POST') {
+      const session = await sessionFor(request, env)
+      try {
+        if (env.DB && session?.jti) await env.DB.prepare('UPDATE admin_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE jti = ?').bind(session.jti).run()
+      } catch { /* pre-0013 */ }
+      return json({ ok: true }, 200, { ...cors, 'Set-Cookie': `${cookieName}=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0` })
+    }
     if (url.pathname === '/api/auth/me' && request.method === 'GET') return json({ authenticated: Boolean(await sessionFor(request, env)) }, 200, cors)
-    if (url.pathname.startsWith('/api/public/invoices/') && request.method === 'GET') { const invoice = await getPublicInvoice(env, decodeURIComponent(url.pathname.split('/').pop() || '')); return invoice && invoice.status !== 'Draft' && invoice.status !== 'Cancelled' ? json(shapePublicInvoice(invoice), 200, cors) : json({ error: 'Invoice not found' }, 404, cors) }
-    if (url.pathname === '/api/payments/checkout' && request.method === 'POST') return checkout(request, env, origin)
+    if (url.pathname.startsWith('/api/public/invoices/') && request.method === 'GET') {
+      const ip = request.headers.get('cf-connecting-ip') || 'unknown'
+      if (!(await checkRateLimit(env, 'public-invoice', ip, 60, 3600))) return json({ error: 'Too many requests. Wait a little and try again.' }, 429, { ...cors, 'Retry-After': '60' })
+      const invoice = await getPublicInvoice(env, decodeURIComponent(url.pathname.split('/').pop() || ''))
+      return invoice && invoice.status !== 'Draft' && invoice.status !== 'Cancelled' ? json(shapePublicInvoice(invoice), 200, cors) : json({ error: 'Invoice not found' }, 404, cors)
+    }
+    if (url.pathname === '/api/payments/checkout' && request.method === 'POST') return checkout(request, env, origin, cors)
     if (url.pathname === '/api/webhooks/bachs' && request.method === 'POST') return bachsWebhook(request, env)
     if (url.pathname === '/api/mcp-connection' && request.method === 'GET') return mcpConnection(request, env, cors)
     if (url.pathname === '/api/settings' && request.method === 'GET') return getSettings(request, env, cors)
@@ -310,9 +391,8 @@ export default {
     if (url.pathname === '/api/invoices' && request.method === 'POST') { const error = await adminOnly(request, env); return error || createInvoice(request, env) }
     if (url.pathname.match(/^\/api\/invoices\/[^/]+\/public-link$/) && request.method === 'POST') return publicLink(request, env, url.pathname.split('/')[3])
     if (url.pathname.match(/^\/api\/invoices\/[^/]+\/issue$/) && request.method === 'POST') { const error = await adminOnly(request, env); if (error) return error; const invoiceId = url.pathname.split('/')[3]; await env.DB.prepare("UPDATE invoices SET status = 'Issued', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Draft'").bind(invoiceId).run(); return json({ ok: true }, 200, cors) }
-    if (url.pathname === '/mcp' || url.pathname.startsWith('/api/outcomes/') || url.pathname.startsWith('/api/agents')) return handleOutcomes(request, env, url, cors, Boolean(await sessionFor(request, env)))
+    if (url.pathname === '/mcp' || url.pathname.startsWith('/api/outcomes/') || url.pathname.startsWith('/api/agents') || url.pathname === '/api/approvals') return handleOutcomes(request, env, url, cors, Boolean(await sessionFor(request, env)))
     if (url.pathname.startsWith('/api/')) { const error = await adminOnly(request, env); return error || json({ error: 'API route not found' }, 404, cors) }
     if (!env.ASSETS) return new Response('Static Assets binding is missing for this Worker environment.', { status: 503, headers: { 'Cache-Control': 'no-store' } })
     return env.ASSETS.fetch(request)
-  },
 }

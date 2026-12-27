@@ -5,7 +5,13 @@
 // invoice flow is untouched. Payment counts only when the verified Bachs
 // webhook marks the order paid.
 // Storage: existing D1 binding env.DB, tables from migrations/0005_outcomes.sql.
-// Operator auth: OPERATOR_KEY secret (Bearer or x-operator-key).
+// Operator auth (security hardening 27 Dec 2026, migration 0013): each
+// agent holds its own scoped credential (vant_agent_ token, hash stored,
+// role worker or top, identity bound to the credential). The old shared
+// OPERATOR_KEY is dead unless ALLOW_LEGACY_OPERATOR_KEY=true is set as an
+// explicit break-glass; it is never handed out in a connection pack.
+// Catalog and invoice changes additionally need a single-use approval
+// token Victor issues in the Desk, bound to the exact payload hash.
 // Agent presence: every authenticated MCP call heartbeats into mcp_agents
 // (connected = seen in last 5 minutes, idle to 30, then offline, computed
 // on read so stale rows expire). Work is batch by batch: prepare_batch
@@ -69,23 +75,45 @@ async function ensureCatalog(env) {
       not_included_json TEXT NOT NULL DEFAULT '[]', proof_json TEXT NOT NULL DEFAULT '[]', you_supply TEXT NOT NULL DEFAULT '', alternative TEXT NOT NULL DEFAULT '',
       bundle INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     )`).run().then(async () => {
+      // Seed exactly once. The catalog_meta marker (migration 0013) means
+      // "already seeded": an emptied catalog stays empty instead of
+      // resurrecting the hardcoded offers (M2).
+      await env.DB.prepare('CREATE TABLE IF NOT EXISTS catalog_meta (id INTEGER PRIMARY KEY CHECK (id = 1), seeded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)').run();
+      const marker = await env.DB.prepare('SELECT id FROM catalog_meta WHERE id = 1').first();
       const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM outcome_catalog').first();
-      if (Number(count?.count || 0)) return;
+      if (marker || Number(count?.count || 0)) {
+        if (!marker) await env.DB.prepare('INSERT OR IGNORE INTO catalog_meta (id) VALUES (1)').run();
+        return;
+      }
       const statements = OFFERS.map((offer) => { const o = catalogPayload(offer); return env.DB.prepare(`INSERT INTO outcome_catalog
         (slug, rank, name, outcome, pain, buyer, scope, pilot_ngn, deposit_ngn, pilot_usd, sub_ngn_low, sub_ngn_high, sub_usd_low, sub_usd_high, sub_note, included_json, not_included_json, proof_json, you_supply, alternative, bundle, active)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(o.slug, o.rank, o.name, o.outcome, o.pain, o.buyer, o.scope, o.pilotNgn, o.depositNgn, o.pilotUsd, o.subNgn[0], o.subNgn[1], o.subUsd[0], o.subUsd[1], o.subNote, JSON.stringify(o.included), JSON.stringify(o.notIncluded), JSON.stringify(o.proof), o.youSupply, o.alternative, o.bundle ? 1 : 0, o.active); });
       if (statements.length) await env.DB.batch(statements);
+      await env.DB.prepare('INSERT OR IGNORE INTO catalog_meta (id) VALUES (1)').run();
     }).catch((error) => { catalogReady = undefined; catalogReadyFor = undefined; throw error; });
   }
   await catalogReady;
 }
 async function catalogOffers(env, includeInactive = false) {
   if (!env.DB) return OFFERS;
-  try {
-    await ensureCatalog(env);
-    const rows = await env.DB.prepare(`SELECT * FROM outcome_catalog ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY rank ASC, name ASC`).all();
-    return rows.results?.length ? rows.results.map(catalogRow) : OFFERS;
-  } catch { return OFFERS; }
+  // M2: a DB error or an all-archived/emptied catalog returns nothing.
+  // Deleted outcomes must never come back purchasable via a fallback.
+  await ensureCatalog(env);
+  const rows = await env.DB.prepare(`SELECT * FROM outcome_catalog ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY rank ASC, name ASC`).all();
+  return (rows.results || []).map(catalogRow);
+}
+// Catalog price validation (low finding): positive integer prices, deposit
+// positive and never above pilot, USD anchor positive so non-NG checkout
+// can never be zero-value. Returns an error string or null.
+function validateOfferPrices(offer) {
+  const ints = ["pilotNgn", "depositNgn", "pilotUsd"];
+  for (const field of ints) {
+    if (!Number.isInteger(Number(offer[field])) || Number(offer[field]) <= 0)
+      return `${field} must be a positive whole number. Nothing was changed.`;
+  }
+  if (Number(offer.depositNgn) > Number(offer.pilotNgn))
+    return "depositNgn cannot exceed pilotNgn. Nothing was changed.";
+  return null;
 }
 
 // country: [currency, symbol, units per USD, locale, round to nearest]
@@ -185,11 +213,108 @@ function randomToken(byteCount = 32) {
   crypto.getRandomValues(bytes);
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function operatorAuth(request, env, controlRoomAdmin = false) {
-  if (controlRoomAdmin) return true;
-  if (!env.OPERATOR_KEY) return "unconfigured";
-  const given = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || request.headers.get("x-operator-key") || "";
-  return timingSafeEqual(given, env.OPERATOR_KEY) ? true : false;
+// ---- Authentication and roles (C1) ----
+// Desk session (controlRoomAdmin) is Victor himself: role top, kind admin.
+// Agents authenticate with a per-agent credential token; identity and role
+// come from the credential row, never from headers or tool arguments.
+// The legacy shared OPERATOR_KEY only works when ALLOW_LEGACY_OPERATOR_KEY
+// is explicitly "true" (break-glass), and then as the top agent only.
+const bearerToken = (request) =>
+  (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim()
+  || (request.headers.get("x-operator-key") || "").trim();
+async function authenticateOperator(request, env, controlRoomAdmin = false) {
+  if (controlRoomAdmin) return { kind: "admin", role: "top", agentId: null, name: "Victor (Desk)" };
+  const token = bearerToken(request);
+  if (!token) return null;
+  if (token.startsWith("vant_agent_")) {
+    if (!env.DB) return null;
+    try {
+      const row = await env.DB.prepare(
+        "SELECT * FROM agent_credentials WHERE token_hash = ? AND revoked_at IS NULL")
+        .bind(await sha256Hex(token)).first();
+      if (!row) return null;
+      env.DB.prepare("UPDATE agent_credentials SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .bind(row.id).run().catch(() => {});
+      return { kind: "agent", role: row.role === "top" ? "top" : "worker", agentId: row.agent_id, name: row.name, credentialId: row.id };
+    } catch { return null; }
+  }
+  if (env.ALLOW_LEGACY_OPERATOR_KEY === "true" && env.OPERATOR_KEY && timingSafeEqual(token, env.OPERATOR_KEY)) {
+    return { kind: "agent", role: "top", agentId: slugId(env.TOP_AGENT_ID) || null, name: "Jacky (top agent)", legacy: true };
+  }
+  return null;
+}
+const isTop = (auth) => Boolean(auth) && auth.role === "top";
+
+// ---- Rate limiting (H4) ----
+// Fixed window counters in D1, keyed by SHA-256(bucket|identity). Falls
+// back to an in-memory map if the table is missing (pre-0013 deploy), so
+// limits degrade instead of disappearing or locking everyone out.
+const rateMemory = new Map();
+const clientIp = (request) =>
+  request.headers.get("cf-connecting-ip")
+  || (request.headers.get("x-forwarded-for") || "").split(",")[0].trim()
+  || "unknown";
+export async function checkRateLimit(env, bucket, identity, limit, windowSeconds) {
+  const keyHash = await sha256Hex(`${bucket}|${identity}`);
+  const now = Date.now();
+  const windowMs = windowSeconds * 1000;
+  try {
+    if (env.DB) {
+      const row = await env.DB.prepare("SELECT window_started_at, count FROM rate_limits WHERE key_hash = ?").bind(keyHash).first();
+      const started = row?.window_started_at ? Date.parse(row.window_started_at) : 0;
+      const inWindow = started && now - started < windowMs;
+      const count = (inWindow ? Number(row.count || 0) : 0) + 1;
+      await env.DB.prepare(`INSERT INTO rate_limits (key_hash, window_started_at, count, updated_at)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(key_hash) DO UPDATE SET window_started_at = excluded.window_started_at,
+          count = excluded.count, updated_at = CURRENT_TIMESTAMP`)
+        .bind(keyHash, new Date(inWindow ? started : now).toISOString(), count).run();
+      return count <= limit;
+    }
+  } catch { /* table missing: memory fallback below */ }
+  const entry = rateMemory.get(keyHash);
+  const inWindow = entry && now - entry.started < windowMs;
+  const count = (inWindow ? entry.count : 0) + 1;
+  rateMemory.set(keyHash, { started: inWindow ? entry.started : now, count });
+  if (rateMemory.size > 10000) rateMemory.clear();
+  return count <= limit;
+}
+const rateLimited = (cors) => json({ ok: false, error: "Too many requests. Wait a little and try again." }, 429, { ...cors, "Retry-After": "60" });
+
+// JSON body with a size cap (H4): unbounded bodies are refused before parse.
+export async function readJsonBody(request, maxBytes = 65536) {
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > maxBytes) return { error: "Request body too large." };
+  const text = await request.text().catch(() => "");
+  if (text.length > maxBytes) return { error: "Request body too large." };
+  if (!text) return { body: {} };
+  try { return { body: JSON.parse(text) }; } catch { return { error: "Invalid JSON." }; }
+}
+
+// ---- Signed single-use approvals (C2) ----
+// Victor issues an approval in the Desk for one exact payload. The token is
+// shown once; only its hash and the payload hash are stored. Redeeming is
+// atomic: the UPDATE only lands while unused and unexpired.
+const canonicalJson = (value) => {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(",")}}`;
+};
+const payloadHash = async (payload) => sha256Hex(canonicalJson(payload));
+async function consumeApproval(env, kind, token, payload, agentId) {
+  if (!token || typeof token !== "string") return "Refused: approval_token is required. Victor issues one in the Desk for this exact change; an agent assertion is not approval. Nothing was changed.";
+  if (!env.DB) return "Refused: approvals need the database. Nothing was changed.";
+  const row = await env.DB.prepare("SELECT * FROM approval_tokens WHERE token_hash = ?").bind(await sha256Hex(token)).first().catch(() => null);
+  if (!row || row.kind !== kind) return "Refused: approval token not recognised for this action. Nothing was changed.";
+  if (row.used_at) return "Refused: approval token already used. Approvals are single-use. Nothing was changed.";
+  if (Date.parse(row.expires_at) <= Date.now()) return "Refused: approval token expired. Ask Victor to issue a fresh one. Nothing was changed.";
+  if (row.agent_id && agentId && row.agent_id !== agentId) return "Refused: approval token was issued for a different agent. Nothing was changed.";
+  if (!timingSafeEqual(row.payload_hash, await payloadHash(payload)))
+    return "Refused: approval token does not match this exact payload. Victor approved something else. Nothing was changed.";
+  const used = await env.DB.prepare("UPDATE approval_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL")
+    .bind(new Date().toISOString(), row.id).run();
+  if (!used?.meta?.changes) return "Refused: approval token already used. Nothing was changed.";
+  return null;
 }
 
 let agentRegistryReady;
@@ -242,20 +367,23 @@ async function ensureAgentRegistry(env) {
 }
 
 const slugId = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
-// Stable identity precedence: explicit x-agent-id header or agent_id arg,
-// then MCP session id, then a fingerprint of the user agent. Agents that
-// want a durable named presence should pass agent_id on every call.
-async function agentIdentity(request, args, clientInfo) {
-  const name = String(args?.agent_name || args?.agentName || request?.headers.get("x-agent-name") || clientInfo?.name || "MCP agent").slice(0, 120);
+// Identity is bound to the credential (C1). agent_id arguments are checked
+// against it in handleMcp and never trusted as identity. Token spend is
+// self-reported display data for the bound agent only (M6): it can never
+// be written onto another agent, and is never used for billing or trust.
+function agentIdentity(request, args, clientInfo, auth) {
   const version = String(clientInfo?.version || request?.headers.get("x-agent-version") || "").slice(0, 80);
-  const explicit = slugId(request?.headers.get("x-agent-id")) || slugId(args?.agent_id || args?.agentId) || slugId(request?.headers.get("mcp-session-id"));
   const userAgent = request?.headers.get("user-agent") || "";
-  const id = explicit || (userAgent ? `agent_${(await sha256Hex(userAgent)).slice(0, 20)}` : "operator-agent");
   const num = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(n, 1000000000000) : 0; };
   const inputTokens = num(args?.input_tokens_total ?? args?.inputTokensTotal ?? args?.input_tokens);
   const outputTokens = num(args?.output_tokens_total ?? args?.outputTokensTotal ?? args?.output_tokens);
   const tokensSpent = Math.max(num(args?.tokens_spent_total ?? args?.tokensSpentTotal ?? args?.tokens_spent ?? args?.total_tokens), inputTokens + outputTokens);
-  return { id, name, version, userAgent: userAgent || null, clientInfo: clientInfo ? JSON.stringify(clientInfo).slice(0, 300) : null, tokensSpent, inputTokens, outputTokens };
+  return {
+    id: auth.agentId, name: auth.name, role: auth.role, version,
+    userAgent: userAgent || null,
+    clientInfo: clientInfo ? JSON.stringify(clientInfo).slice(0, 300) : null,
+    tokensSpent, inputTokens, outputTokens,
+  };
 }
 
 async function heartbeat(env, identity, method, current = {}) {
@@ -301,6 +429,9 @@ async function heartbeat(env, identity, method, current = {}) {
         now, now, now,
         // Placeholders in the ON CONFLICT clause bind after the VALUES list.
         current.clearOrder ? 1 : 0, current.clearOrder ? 1 : 0, current.clearOrder ? 1 : 0).run();
+    try {
+      await env.DB.prepare("UPDATE mcp_agents SET role = ? WHERE id = ?").bind(identity.role || "worker", identity.id).run();
+    } catch { /* role column arrives with migration 0013 */ }
     if (agentHasUsageColumns && (identity.tokensSpent || identity.inputTokens || identity.outputTokens)) {
       await env.DB.prepare(`UPDATE mcp_agents SET
         tokens_spent = MAX(tokens_spent, ?), input_tokens = MAX(input_tokens, ?),
@@ -365,6 +496,7 @@ function shapeAgent(row, now = Date.now()) {
   const presence = row.revoked_at ? "disconnected" : ageMs === null ? "unknown" : ageMs <= CONNECTED_WINDOW_MS ? "connected" : ageMs <= IDLE_WINDOW_MS ? "idle" : "offline";
   return {
     id: row.id, name: row.name || row.id, version: row.version || "",
+    role: row.role === "top" ? "top" : "worker",
     // status carries the expired presence, never a stale stored 'connected'.
     status: presence, presence, connected: presence === "connected",
     secondsAgo: ageMs === null ? null : Math.round(ageMs / 1000),
@@ -551,6 +683,16 @@ async function releaseOrder(env, id, identity) {
 const PROMO_GENERIC = "That promo code is not valid for this pilot.";
 const ngnFormat = (v) => "₦" + Number(v).toLocaleString("en-NG");
 const normalizePromo = (v) => String(v || "").trim().toUpperCase().replace(/\s+/g, "");
+// One-per-email must survive aliases (H3): strip +tags everywhere and dots
+// for Gmail. The order keeps the buyer's real email; only the redemption
+// identity is normalized.
+const normalizeEmailIdentity = (email) => {
+  const [local, domain] = String(email || "").trim().toLowerCase().split("@");
+  if (!local || !domain) return String(email || "").trim().toLowerCase();
+  const bare = local.split("+")[0];
+  const cleaned = domain === "gmail.com" || domain === "googlemail.com" ? bare.replace(/\./g, "") : bare;
+  return `${cleaned}@${domain === "googlemail.com" ? "gmail.com" : domain}`;
+};
 async function promoTablesReady(env) {
   try {
     const r = await env.DB.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('promo_codes','promo_redemptions')").first();
@@ -583,8 +725,12 @@ async function evaluatePromo(env, rawCode, slug, depositMinor, currency) {
 // Atomically reserve: the INSERT only lands while the redemption cap and
 // the one-active-per-email rule both hold. Returns false when a guardrail
 // blocks, so checkout creates no order at a price the code cannot honour.
-async function reservePromo(env, evaluated, orderId, email, currency) {
-  const reservedUntil = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
+async function reservePromo(env, evaluated, orderId, rawEmail, currency) {
+  const email = normalizeEmailIdentity(rawEmail);
+  // H3: reservation lives for one checkout session (30 minutes), not 7
+  // days, so fake reservations cannot exhaust a capped code or block a
+  // victim's email for a week.
+  const reservedUntil = new Date(Date.now() + 30 * 60 * 1000).toISOString();
   const now = new Date().toISOString();
   const result = await env.DB.prepare(`INSERT INTO promo_redemptions
     (id, code, order_id, email, discount_minor, currency, status, reserved_until)
@@ -597,6 +743,12 @@ async function reservePromo(env, evaluated, orderId, email, currency) {
       evaluated.promo.max_redemptions, evaluated.code, now, evaluated.promo.max_redemptions,
       evaluated.code, email, now).run();
   return Number(result?.meta?.changes || 0) === 1;
+}
+async function releasePromo(env, orderId) {
+  try {
+    await env.DB.prepare("UPDATE promo_redemptions SET status = 'released' WHERE order_id = ? AND status = 'reserved'")
+      .bind(orderId).run();
+  } catch { /* promo tables pre-0011 */ }
 }
 
 // Direct Bachs checkout for the deposit. Same provider contract the desk
@@ -625,6 +777,15 @@ async function createCheckout(env, order, origin, statusToken) {
   if (!response.ok || !checkoutUrl) {
     return { error: "Checkout could not be created. Your place is saved; try again from your dashboard.", status: 502 };
   }
+  // H2: every checkout session is its own row. Resuming creates a new
+  // session without orphaning the old one; paying either matches.
+  try {
+    await env.DB.prepare(`INSERT INTO outcome_checkout_sessions
+      (id, order_id, payment_reference, provider_reference, amount_minor, currency, status)
+      VALUES (?, ?, ?, ?, ?, ?, 'Pending')`)
+      .bind("ocs_" + randomHex(10), order.id, reference, checkoutId || null,
+        Number(order.deposit_minor), order.checkout_currency).run();
+  } catch { /* pre-0013: order references below still carry the latest */ }
   await env.DB.prepare("UPDATE outcome_orders SET payment_reference = ?, provider_reference = ?, payment_status = 'Pending', status = 'awaiting_payment', updated_at = CURRENT_TIMESTAMP WHERE id = ?")
     .bind(reference, checkoutId || null, order.id).run();
   return { checkout_url: checkoutUrl, checkout_id: checkoutId };
@@ -632,26 +793,51 @@ async function createCheckout(env, order, origin, statusToken) {
 
 // Called from the existing verified Bachs webhook in worker/index.js.
 export async function outcomesPaymentEvent(env, body, event) {
+  if (!env.DB || !event) return;
+  // Match any checkout session ever created for the order (H2), then fall
+  // back to the order references for pre-0013 sessions.
+  let session = null;
   try {
-    if (!env.DB || !event) return;
-    const order = await env.DB.prepare("SELECT * FROM outcome_orders WHERE provider_reference = ? OR payment_reference = ?")
+    session = await env.DB.prepare(
+      "SELECT * FROM outcome_checkout_sessions WHERE provider_reference = ? OR payment_reference = ?")
       .bind(event.checkout_id || "", event.reference || "").first();
-    if (!order) return;
-    if (body.type === "collection.succeeded" && event.status === "SUCCEEDED"
-      && Math.round(Number(event.amount) * 100) === Number(order.deposit_minor)
-      && event.currency === order.checkout_currency) {
-      await env.DB.prepare("UPDATE outcome_orders SET payment_status = 'Successful', status = 'queued', paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND payment_status != 'Successful'")
-        .bind(order.id).run();
-      try {
-        await env.DB.prepare("UPDATE promo_redemptions SET status = 'redeemed', redeemed_at = CURRENT_TIMESTAMP WHERE order_id = ? AND status = 'reserved'")
-          .bind(order.id).run();
-      } catch { /* promo tables pre-0011; payment state above is authoritative */ }
+  } catch { /* pre-0013 */ }
+  const order = session
+    ? await env.DB.prepare("SELECT * FROM outcome_orders WHERE id = ?").bind(session.order_id).first()
+    : await env.DB.prepare("SELECT * FROM outcome_orders WHERE provider_reference = ? OR payment_reference = ?")
+      .bind(event.checkout_id || "", event.reference || "").first();
+  if (!order) return;
+  const expectedMinor = session ? Number(session.amount_minor) : Number(order.deposit_minor);
+  const expectedCurrency = session ? session.currency : order.checkout_currency;
+  if (body.type === "collection.succeeded" && event.status === "SUCCEEDED"
+    && Math.round(Number(event.amount) * 100) === expectedMinor
+    && event.currency === expectedCurrency) {
+    if (session) {
+      await env.DB.prepare("UPDATE outcome_checkout_sessions SET status = 'Successful', updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .bind(session.id).run();
     }
-    if (body.type === "collection.failed") {
+    await env.DB.prepare("UPDATE outcome_orders SET payment_status = 'Successful', status = 'queued', paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND payment_status != 'Successful'")
+      .bind(order.id).run();
+    try {
+      await env.DB.prepare("UPDATE promo_redemptions SET status = 'redeemed', redeemed_at = CURRENT_TIMESTAMP WHERE order_id = ? AND status = 'reserved'")
+        .bind(order.id).run();
+    } catch { /* promo tables pre-0011; payment state above is authoritative */ }
+  }
+  if (body.type === "collection.failed") {
+    if (session) {
+      await env.DB.prepare("UPDATE outcome_checkout_sessions SET status = 'Failed', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Pending'")
+        .bind(session.id).run();
+    }
+    // An old session failing must not flip an order that has a newer
+    // session open or already paid.
+    const isLatest = !session
+      || order.payment_reference === session.payment_reference
+      || (session.provider_reference && order.provider_reference === session.provider_reference);
+    if (isLatest) {
       await env.DB.prepare("UPDATE outcome_orders SET payment_status = 'Failed', status = 'payment_failed', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND payment_status = 'Pending'")
         .bind(order.id).run();
     }
-  } catch { /* webhook must still be accepted; reconciliation reads order state */ }
+  }
 }
 
 // Shared operator update. Dashboard REST and MCP run through here so the
@@ -829,10 +1015,25 @@ async function createInvoiceMcp(env, args, identity) {
 
   if (idempotencyKey) {
     const existing = await env.DB.prepare(
-      "SELECT * FROM invoices WHERE notes LIKE ? ORDER BY created_at ASC LIMIT 1")
-      .bind(`%idem:${idempotencyKey}%`).first();
-    if (existing && existing.public_token) return { ...shape(existing, existing.public_token), created: false, idempotent_replay: true };
+      "SELECT * FROM invoices WHERE idempotency_key = ? ORDER BY created_at ASC LIMIT 1")
+      .bind(idempotencyKey).first().catch(() => null);
+    if (existing) {
+      // M1: tokens are hash-only, so a replay rotates the public link and
+      // returns the fresh one. The previous link stops working.
+      const freshToken = randomToken(24);
+      const freshHash = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(freshToken))))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      await env.DB.prepare("UPDATE invoices SET public_token = NULL, public_token_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .bind(freshHash, existing.id).run();
+      return { ...shape(existing, freshToken), created: false, idempotent_replay: true };
+    }
   }
+
+  // C2: buyer agreement evidence plus Victor's signed single-use approval
+  // for this exact client, currency, total and terms. Assertions alone
+  // create nothing.
+  const approvalError = await consumeApproval(env, "invoice", args.approval_token,
+    { client_name: clientName, currency, expected_total_minor: expectedTotal, terms }, identity.id);
+  if (approvalError) return fail(approvalError);
 
   const invoiceId = "inv_" + randomHex(10);
   const clientId = "cli_" + randomHex(10);
@@ -850,18 +1051,17 @@ async function createInvoiceMcp(env, args, identity) {
     `Terms agreed: ${terms}`,
     `Agreement evidence: ${evidence}`,
     `Created via MCP create_invoice by agent ${identity.id} for direct client outreach.`,
-    idempotencyKey ? `idem:${idempotencyKey}` : "",
   ].filter(Boolean).join("\n");
   await env.DB.batch([
     env.DB.prepare("INSERT INTO clients (id, name, email, phone) VALUES (?, ?, ?, ?)")
       .bind(clientId, clientName, clientEmail || null, whatsappDigits ? `+${whatsappDigits}` : null),
     env.DB.prepare(`INSERT INTO invoices
       (id, invoice_number, client_id, public_token_hash, public_token, issue_date, due_date, currency,
-       title, description, notes, subtotal_minor, discount_minor, tax_minor, charges_minor, total_minor, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Issued')`)
-      .bind(invoiceId, number, clientId, tokenHash, rawToken, issueDate, dueDate, currency,
+       title, description, notes, subtotal_minor, discount_minor, tax_minor, charges_minor, total_minor, status, idempotency_key)
+      VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Issued', ?)`)
+      .bind(invoiceId, number, clientId, tokenHash, issueDate, dueDate, currency,
         title, String(args.description || "").trim().slice(0, 2000) || null, notes,
-        subtotal, discount, tax, charges, total),
+        subtotal, discount, tax, charges, total, idempotencyKey || null),
     ...items.map((item, index) => env.DB.prepare(
       "INSERT INTO invoice_items (id, invoice_id, position, name, description, quantity, unit_price_minor, line_total_minor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
       .bind("item_" + randomHex(10), invoiceId, index, item.name, item.description, item.quantity, item.unit, item.line)),
@@ -888,11 +1088,26 @@ async function catalogHasAlternative(env) {
   const info = await env.DB.prepare("PRAGMA table_info(outcome_catalog)").all();
   return (info.results || []).some((c) => c.name === "alternative");
 }
-function catalogGate(args) {
-  if (args.victor_approved_exact_change !== true) return "Refused: victor_approved_exact_change must be true. Catalog changes need Victor's approval of the exact change. Nothing was changed.";
+// C2: the approval payload Victor signs in the Desk. It must match the
+// change exactly: action, slug, and the offer/patch/snapshot being applied.
+function catalogApprovalPayload(name, args) {
+  const payload = { action: name, slug: String(args.slug || "").trim().toLowerCase() };
+  if (name === "catalog_create") payload.offer = args.offer || {};
+  if (name === "catalog_update") {
+    payload.expected_name = args.expected_name;
+    payload.expected_pilot_ngn = args.expected_pilot_ngn;
+    payload.patch = args.patch || {};
+  }
+  if (name === "catalog_archive" || name === "catalog_delete") {
+    payload.expected_name = args.expected_name;
+    payload.expected_pilot_ngn = args.expected_pilot_ngn;
+  }
+  return payload;
+}
+async function catalogGate(env, name, args, identity) {
   const ev = String(args.approval_evidence || "").trim();
   if (ev.length < 20) return "Refused: approval_evidence must quote Victor's approval of this exact change (at least 20 characters). Nothing was changed.";
-  return null;
+  return consumeApproval(env, "catalog", args.approval_token, catalogApprovalPayload(name, args), identity.id);
 }
 async function catalogAudit(env, identity, action, slug, evidence, before, after) {
   await ensureCatalogAudit(env);
@@ -925,8 +1140,11 @@ async function catalogMcp(env, name, args, identity) {
     const offers = await catalogOffers(env, true);
     return { ok: true, count: offers.length, offers };
   }
-  const gate = catalogGate(args);
-  if (gate) return { ok: false, error: gate };
+  // Evidence first, all validation next, single-use approval consumed
+  // only immediately before the write so a refusal never burns it.
+  if (String(args.approval_evidence || "").trim().length < 20)
+    return { ok: false, error: "Refused: approval_evidence (20+ chars, Victor's exact words) is required. Nothing was changed." };
+  const consume = async () => catalogGate(env, name, args, identity);
   const slug = String(args.slug || "").trim().toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]{2,63}$/.test(slug)) return { ok: false, error: "Refused: slug must be 3 to 64 chars, lowercase letters, numbers and hyphens. Nothing was changed." };
   const evidence = String(args.approval_evidence).trim();
@@ -935,8 +1153,9 @@ async function catalogMcp(env, name, args, identity) {
     if (existing) return { ok: false, error: `Refused: slug "${slug}" already exists (${existing.name}). Use catalog_update with an expected snapshot. Nothing was changed.` };
     const offer = args.offer || {};
     if (!String(offer.name || "").trim() || !String(offer.outcome || "").trim()) return { ok: false, error: "Refused: offer.name and offer.outcome are required. Nothing was changed." };
-    if (!(Number(offer.pilotNgn) > 0) || Number(offer.depositNgn) < 0 || Number(offer.depositNgn) > Number(offer.pilotNgn))
-      return { ok: false, error: "Refused: pilotNgn must be positive and depositNgn between 0 and pilotNgn. Nothing was changed." };
+    const priceError = validateOfferPrices(offer);
+    if (priceError) return { ok: false, error: `Refused: ${priceError}` };
+    const gate = await consume(); if (gate) return { ok: false, error: gate };
     const after = await catalogWrite(env, { ...offer, slug });
     await catalogAudit(env, identity, "create", slug, evidence, null, after);
     return { ok: true, action: "created", offer: after };
@@ -947,13 +1166,15 @@ async function catalogMcp(env, name, args, identity) {
   if (name === "catalog_update") {
     const patch = args.patch || {};
     const merged = { ...current, ...patch, slug };
-    if (!(Number(merged.pilotNgn) > 0) || Number(merged.depositNgn) < 0 || Number(merged.depositNgn) > Number(merged.pilotNgn))
-      return { ok: false, error: "Refused: pilotNgn must be positive and depositNgn between 0 and pilotNgn. Nothing was changed." };
+    const priceError = validateOfferPrices(merged);
+    if (priceError) return { ok: false, error: `Refused: ${priceError}` };
+    const gate = await consume(); if (gate) return { ok: false, error: gate };
     const after = await catalogWrite(env, merged);
     await catalogAudit(env, identity, "update", slug, evidence, current, after);
     return { ok: true, action: "updated", before: current, offer: after };
   }
   if (name === "catalog_archive") {
+    const gate = await consume(); if (gate) return { ok: false, error: gate };
     const after = await catalogWrite(env, { ...current, active: false });
     await catalogAudit(env, identity, "archive", slug, evidence, current, after);
     return { ok: true, action: "archived", offer: after, note: "Hidden from the public catalog. Restore with catalog_update patch {active:true} under a fresh approval." };
@@ -961,6 +1182,7 @@ async function catalogMcp(env, name, args, identity) {
   if (name === "catalog_delete") {
     const orders = await env.DB.prepare("SELECT count(*) AS count FROM outcome_orders WHERE slug = ?").bind(slug).first().catch(() => ({ count: 0 }));
     if (Number(orders?.count || 0) > 0) return { ok: false, error: `Refused: ${orders.count} order(s) reference "${slug}". Hard delete would orphan buyer history. Use catalog_archive instead. Nothing was changed.` };
+    const gate = await consume(); if (gate) return { ok: false, error: gate };
     await env.DB.prepare("DELETE FROM outcome_catalog WHERE slug = ?").bind(slug).run();
     await catalogAudit(env, identity, "delete", slug, evidence, current, null);
     return { ok: true, action: "deleted", slug, before: current };
@@ -980,18 +1202,52 @@ const MCP_TOOLS = [
   { name: "upload_proof", description: "Upload proof to the buyer dashboard. Approval gate blocks this before buyer approval, and while another agent holds the claim. Pass the same agent_id used to claim.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, detail: { type: "string" }, link: { type: "string" }, status: { type: "string", enum: ["in_delivery", "proof_ready"] }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id", "title", "detail"] } },
   { name: "set_status", description: "Move an order to agent_working or needs_info, with a note the buyer can see.", inputSchema: { type: "object", properties: { id: { type: "string" }, status: { type: "string", enum: ["agent_working", "needs_info"] }, note: { type: "string" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["id", "status"] } },
   { name: "agent_heartbeat", description: "Presence heartbeat. Call every few minutes while working so the operator desk shows you connected, with your current order and batch. Report cumulative tokens_spent_total (and input/output totals when known) so the desk shows token spend per agent; never estimate tokens you cannot read. Connected means seen in the last 5 minutes, idle to 30, then offline. Pass the same agent_id on every call for a durable named presence.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" }, current_order_id: { type: "string" }, current_batch_title: { type: "string" }, current_batch_status: { type: "string" }, tokens_spent_total: { type: "number" }, input_tokens_total: { type: "number" }, output_tokens_total: { type: "number" } } } },
-  { name: "create_invoice", description: "Create a payable client invoice for direct WhatsApp outreach and return the public payment link plus a ready wa.me send link. Approval gate: nothing is created until the buyer has agreed the exact amount and exact terms. You must pass buyer_agreed_exact_amount_and_terms true, agreement_evidence (for example the buyer WhatsApp reply), terms verbatim, and expected_total_minor exactly equal to the items total. Any mismatch refuses and creates nothing. Payment counts only on verified Bachs webhook.", inputSchema: { type: "object", properties: { client_name: { type: "string" }, client_email: { type: "string" }, client_whatsapp: { type: "string", description: "International format, for example +2348012345678" }, title: { type: "string" }, description: { type: "string" }, currency: { type: "string", enum: ["NGN", "USD"] }, items: { type: "array", items: { type: "object", properties: { name: { type: "string" }, description: { type: "string" }, quantity: { type: "number" }, unit_price_minor: { type: "number", description: "Exact unit price in kobo or cents" } }, required: ["name", "unit_price_minor"] } }, amount_minor: { type: "number", description: "Single line shortcut instead of items, exact total in minor units" }, item_name: { type: "string" }, discount_minor: { type: "number" }, tax_minor: { type: "number" }, charges_minor: { type: "number" }, expected_total_minor: { type: "number", description: "Exact total the buyer agreed, in minor units. Must equal the computed total." }, terms: { type: "string", description: "Exact agreed terms: what is delivered, deposit or full payment, balance timing" }, buyer_agreed_exact_amount_and_terms: { type: "boolean" }, agreement_evidence: { type: "string", description: "Evidence the buyer agreed, for example their WhatsApp reply with time" }, issue_date: { type: "string" }, due_date: { type: "string" }, idempotency_key: { type: "string", description: "Repeat calls with the same key return the first invoice instead of creating a duplicate" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["client_name", "expected_total_minor", "terms", "buyer_agreed_exact_amount_and_terms", "agreement_evidence"] } },
+  { name: "create_invoice", description: "Create a payable client invoice for direct WhatsApp outreach and return the public payment link plus a ready wa.me send link. Approval gate: nothing is created until the buyer has agreed the exact amount and exact terms. You must pass buyer_agreed_exact_amount_and_terms true, agreement_evidence (for example the buyer WhatsApp reply), terms verbatim, expected_total_minor exactly equal to the items total, and a single-use approval_token Victor issued in the Desk for this exact invoice. Top-agent role only. Any mismatch refuses and creates nothing. Payment counts only on verified Bachs webhook.", inputSchema: { type: "object", properties: { client_name: { type: "string" }, client_email: { type: "string" }, client_whatsapp: { type: "string", description: "International format, for example +2348012345678" }, title: { type: "string" }, description: { type: "string" }, currency: { type: "string", enum: ["NGN", "USD"] }, items: { type: "array", items: { type: "object", properties: { name: { type: "string" }, description: { type: "string" }, quantity: { type: "number" }, unit_price_minor: { type: "number", description: "Exact unit price in kobo or cents" } }, required: ["name", "unit_price_minor"] } }, amount_minor: { type: "number", description: "Single line shortcut instead of items, exact total in minor units" }, item_name: { type: "string" }, discount_minor: { type: "number" }, tax_minor: { type: "number" }, charges_minor: { type: "number" }, expected_total_minor: { type: "number", description: "Exact total the buyer agreed, in minor units. Must equal the computed total." }, terms: { type: "string", description: "Exact agreed terms: what is delivered, deposit or full payment, balance timing" }, buyer_agreed_exact_amount_and_terms: { type: "boolean" }, approval_token: { type: "string", description: "Single-use approval token Victor issued in the Desk for {client_name, currency, expected_total_minor, terms}" }, agreement_evidence: { type: "string", description: "Evidence the buyer agreed, for example their WhatsApp reply with time" }, issue_date: { type: "string" }, due_date: { type: "string" }, idempotency_key: { type: "string", description: "Repeat calls with the same key return the first invoice instead of creating a duplicate" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["client_name", "expected_total_minor", "terms", "buyer_agreed_exact_amount_and_terms", "agreement_evidence", "approval_token"] } },
   { name: "catalog_list", description: "List every catalog outcome including archived ones, with full copy and prices. Read this before any catalog change so the expected snapshot is exact.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" } } } },
-  { name: "catalog_create", description: "Create a new outcome in the public catalog. Approval gate: Victor must have approved the exact outcome and price; pass victor_approved_exact_change true and approval_evidence quoting him. Refuses if the slug exists. Audit-logged.", inputSchema: { type: "object", properties: { slug: { type: "string" }, offer: { type: "object", description: "name, outcome, alternative, pain, buyer, scope, pilotNgn, depositNgn, pilotUsd, subNgn [low, high], subUsd [low, high], subNote, included[], notIncluded[], proof[], youSupply, rank, bundle, active" }, victor_approved_exact_change: { type: "boolean", description: "True only when Victor approved this exact change" }, approval_evidence: { type: "string", description: "Victor approval quoted verbatim, at least 20 characters" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["slug", "offer", "victor_approved_exact_change", "approval_evidence"] } },
-  { name: "catalog_update", description: "Update an outcome (copy, price, scope, active). Approval gate plus expected snapshot: expected_name and expected_pilot_ngn must match the live row or nothing changes. Audit-logged with before/after.", inputSchema: { type: "object", properties: { slug: { type: "string" }, expected_name: { type: "string", description: "Exact current name from catalog_list; mismatch refuses" }, expected_pilot_ngn: { type: "number", description: "Exact current pilot price in naira; mismatch refuses" }, patch: { type: "object", description: "Fields to change, same shape as catalog_create offer" }, victor_approved_exact_change: { type: "boolean", description: "True only when Victor approved this exact change" }, approval_evidence: { type: "string", description: "Victor approval quoted verbatim, at least 20 characters" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["slug", "expected_name", "expected_pilot_ngn", "patch", "victor_approved_exact_change", "approval_evidence"] } },
-  { name: "catalog_archive", description: "Archive an outcome: hidden from the public catalog, reversible. Approval gate plus expected snapshot required. Prefer this over delete. Audit-logged.", inputSchema: { type: "object", properties: { slug: { type: "string" }, expected_name: { type: "string", description: "Exact current name from catalog_list; mismatch refuses" }, expected_pilot_ngn: { type: "number", description: "Exact current pilot price in naira; mismatch refuses" }, victor_approved_exact_change: { type: "boolean", description: "True only when Victor approved this exact change" }, approval_evidence: { type: "string", description: "Victor approval quoted verbatim, at least 20 characters" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["slug", "expected_name", "expected_pilot_ngn", "victor_approved_exact_change", "approval_evidence"] } },
-  { name: "catalog_delete", description: "Hard-delete an outcome. Approval gate plus expected snapshot required. Refuses while any order references the slug; archive instead. Audit-logged.", inputSchema: { type: "object", properties: { slug: { type: "string" }, expected_name: { type: "string", description: "Exact current name from catalog_list; mismatch refuses" }, expected_pilot_ngn: { type: "number", description: "Exact current pilot price in naira; mismatch refuses" }, victor_approved_exact_change: { type: "boolean", description: "True only when Victor approved this exact change" }, approval_evidence: { type: "string", description: "Victor approval quoted verbatim, at least 20 characters" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["slug", "expected_name", "expected_pilot_ngn", "victor_approved_exact_change", "approval_evidence"] } },
+  { name: "catalog_create", description: "Create a new outcome in the public catalog. Approval gate: Victor issues a single-use approval_token in the Desk bound to the exact payload {action, slug, offer}; pass it with approval_evidence quoting him. Refuses if the slug exists. Audit-logged.", inputSchema: { type: "object", properties: { slug: { type: "string" }, offer: { type: "object", description: "name, outcome, alternative, pain, buyer, scope, pilotNgn, depositNgn, pilotUsd, subNgn [low, high], subUsd [low, high], subNote, included[], notIncluded[], proof[], youSupply, rank, bundle, active" }, approval_token: { type: "string", description: "Single-use approval token Victor issued in the Desk for this exact payload. Assertions are not approval." }, approval_evidence: { type: "string", description: "Victor approval quoted verbatim, at least 20 characters" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["slug", "offer", "approval_token", "approval_evidence"] } },
+  { name: "catalog_update", description: "Update an outcome (copy, price, scope, active). Approval gate plus expected snapshot: expected_name and expected_pilot_ngn must match the live row or nothing changes. Audit-logged with before/after.", inputSchema: { type: "object", properties: { slug: { type: "string" }, expected_name: { type: "string", description: "Exact current name from catalog_list; mismatch refuses" }, expected_pilot_ngn: { type: "number", description: "Exact current pilot price in naira; mismatch refuses" }, patch: { type: "object", description: "Fields to change, same shape as catalog_create offer" }, approval_token: { type: "string", description: "Single-use approval token Victor issued in the Desk for this exact payload. Assertions are not approval." }, approval_evidence: { type: "string", description: "Victor approval quoted verbatim, at least 20 characters" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["slug", "expected_name", "expected_pilot_ngn", "patch", "approval_token", "approval_evidence"] } },
+  { name: "catalog_archive", description: "Archive an outcome: hidden from the public catalog, reversible. Approval gate plus expected snapshot required. Prefer this over delete. Audit-logged.", inputSchema: { type: "object", properties: { slug: { type: "string" }, expected_name: { type: "string", description: "Exact current name from catalog_list; mismatch refuses" }, expected_pilot_ngn: { type: "number", description: "Exact current pilot price in naira; mismatch refuses" }, approval_token: { type: "string", description: "Single-use approval token Victor issued in the Desk for this exact payload. Assertions are not approval." }, approval_evidence: { type: "string", description: "Victor approval quoted verbatim, at least 20 characters" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["slug", "expected_name", "expected_pilot_ngn", "approval_token", "approval_evidence"] } },
+  { name: "catalog_delete", description: "Hard-delete an outcome. Approval gate plus expected snapshot required. Refuses while any order references the slug; archive instead. Audit-logged.", inputSchema: { type: "object", properties: { slug: { type: "string" }, expected_name: { type: "string", description: "Exact current name from catalog_list; mismatch refuses" }, expected_pilot_ngn: { type: "number", description: "Exact current pilot price in naira; mismatch refuses" }, approval_token: { type: "string", description: "Single-use approval token Victor issued in the Desk for this exact payload. Assertions are not approval." }, approval_evidence: { type: "string", description: "Victor approval quoted verbatim, at least 20 characters" }, agent_id: { type: "string" }, agent_name: { type: "string" } }, required: ["slug", "expected_name", "expected_pilot_ngn", "approval_token", "approval_evidence"] } },
   { name: "agents_list", description: "List MCP agents seen by this Worker: connected count, presence (connected/idle/offline), last seen, current order, batch and claimed order ids per agent.", inputSchema: { type: "object", properties: { agent_id: { type: "string" }, agent_name: { type: "string" } } } },
 ];
+export const MCP_TOOL_NAMES = MCP_TOOLS.map((t) => t.name);
+// Connection pack for one issued credential. The token belongs to this
+// agent only, carries its role, and dies when Victor disconnects it.
+export function buildConnectionPack(origin, token, agent) {
+  const url = `${String(origin).replace(/\/$/, "")}/mcp`;
+  const tools = agent.role === "top" ? MCP_TOOL_NAMES : MCP_TOOL_NAMES.filter((n) => !TOP_ONLY_TOOLS.includes(n));
+  const config = JSON.stringify({
+    mcpServers: { vantorco: { url, headers: { Authorization: `Bearer ${token}` } } },
+  }, null, 2);
+  const prompt = [
+    `You are ${agent.name} (${agent.agentId}), role ${agent.role}, connecting to the VantorCo Outcomes MCP server.`,
+    "",
+    `MCP endpoint: ${url}`,
+    `Authorization: Bearer ${token}`,
+    "",
+    "Your identity is bound to this credential. Do not pass a different agent_id; it will be refused.",
+    "First call agent_heartbeat, then claim_next to claim one paid order.",
+    "Prepare the work as a batch with prepare_batch. Nothing sends to the buyer list before buyer approval.",
+    "After approval and delivery, upload_proof with concrete evidence, then release_order.",
+    "Heartbeat every few minutes while working, reporting cumulative tokens_spent_total plus input_tokens_total and output_tokens_total when you can read them, never estimated. If no work is available, say so plainly and stop.",
+    agent.role === "top"
+      ? "As top agent you may also create_invoice and manage the catalog, but only with a single-use approval_token Victor issued in the Desk for the exact payload, plus buyer agreement evidence for invoices. Never create an invoice before the buyer agrees the exact amount and terms."
+      : "You are a worker agent: queue work only. Invoicing and catalog changes are top-agent only and will be refused.",
+    "Never invent proof, never mark payment states, and never work an order claimed by another agent.",
+  ].join("\n");
+  const pack = ["VANTORCO AGENT CONNECTION PACK", "", `Agent: ${agent.name} (${agent.agentId}), role ${agent.role}`, "", "MCP config JSON:", config, "", "Agent prompt:", prompt].join("\n");
+  return { url, config, prompt, pack, tools };
+}
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 const mcpResult = (payload, isError = false) => ({ content: [{ type: "text", text: JSON.stringify(payload) }], structuredContent: payload, isError });
 
+const TOP_ONLY_TOOLS = ["create_invoice", "catalog_create", "catalog_update", "catalog_archive", "catalog_delete"];
 async function mcpCallTool(env, name, args, identity) {
+  // C1 role gate: worker credentials work the queue; only the top agent
+  // invoices or changes the catalog.
+  if (TOP_ONLY_TOOLS.includes(name) && identity.role !== "top") {
+    return mcpResult({ ok: false, error: `Refused: ${name} is top-agent only. Your credential role is ${identity.role}. Nothing was changed.` }, true);
+  }
   if (name === "list_outcomes") {
     await heartbeat(env, identity, "tools/call:list_outcomes");
     const offers = await catalogOffers(env);
@@ -1006,15 +1262,22 @@ async function mcpCallTool(env, name, args, identity) {
   if (name === "agents_list") {
     await heartbeat(env, identity, "tools/call:agents_list");
     const presence = await agentsPresence(env);
-    return mcpResult({ ok: true, connectedAgents: presence.connected, totalAgents: presence.total, windowMinutes: presence.windowMinutes, agents: presence.agents });
+    // Workers see only themselves; the top agent oversees everyone.
+    const visible = identity.role === "top" ? presence.agents : presence.agents.filter((a) => a.id === identity.id);
+    return mcpResult({ ok: true, connectedAgents: presence.connected, totalAgents: presence.total, windowMinutes: presence.windowMinutes, agents: visible });
   }
   if (name === "queue_list") {
     await heartbeat(env, identity, "tools/call:queue_list");
     if (args.status && !STATUSES.includes(args.status)) return mcpResult({ ok: false, error: "Unknown status filter." }, true);
     const limit = Math.min(Math.max(Number(args.limit) || 50, 1), 200);
+    // Worker scope (C1): own claimed orders plus unclaimed paid work.
+    // Full buyer PII for the whole queue is top-agent only.
+    const scope = identity.role === "top" ? "" :
+      " AND payment_status = 'Successful' AND (assigned_agent_id IS NULL OR assigned_agent_id = '' OR assigned_agent_id = ?)";
+    const scopeBind = identity.role === "top" ? [] : [identity.id];
     const rows = args.status
-      ? await env.DB.prepare("SELECT * FROM outcome_orders WHERE status = ? ORDER BY created_at DESC LIMIT ?").bind(args.status, limit).all()
-      : await env.DB.prepare("SELECT * FROM outcome_orders ORDER BY created_at DESC LIMIT ?").bind(limit).all();
+      ? await env.DB.prepare(`SELECT * FROM outcome_orders WHERE status = ?${scope} ORDER BY created_at DESC LIMIT ?`).bind(args.status, ...scopeBind, limit).all()
+      : await env.DB.prepare(`SELECT * FROM outcome_orders WHERE 1 = 1${scope} ORDER BY created_at DESC LIMIT ?`).bind(...scopeBind, limit).all();
     const entries = [];
     for (const row of rows.results || []) entries.push(shapeOrder(row, await proofFor(env, row.id), true, await batchesFor(env, row.id)));
     return mcpResult({ ok: true, count: entries.length, entries });
@@ -1023,6 +1286,9 @@ async function mcpCallTool(env, name, args, identity) {
     const row = await getOrder(env, args.id);
     await heartbeat(env, identity, "tools/call:queue_get", { orderId: row?.id || null, batchStatus: row?.status || null });
     if (!row) return mcpResult({ ok: false, error: "Order not found." }, true);
+    if (identity.role !== "top" && row.assigned_agent_id && row.assigned_agent_id !== identity.id) {
+      return mcpResult({ ok: false, error: "Order is claimed by another agent. Workers only read their own claimed or unclaimed paid orders." }, true);
+    }
     return mcpResult({ ok: true, entry: shapeOrder(row, await proofFor(env, row.id), true, await batchesFor(env, row.id)) });
   }
   if (name === "claim_next" || name === "claim_order" || name === "release_order") {
@@ -1064,15 +1330,27 @@ async function mcpCallTool(env, name, args, identity) {
 
 async function handleMcp(request, env, cors) {
   if (request.method === "GET") return json({ ok: false, error: "MCP endpoint is POST only. No SSE stream is offered." }, 405, cors);
-  const auth = operatorAuth(request, env);
-  if (auth === "unconfigured") return json(rpcError(null, -32001, "Operator MCP is not configured yet. Set the OPERATOR_KEY secret, then connect with Authorization: Bearer <OPERATOR_KEY>."), 503, cors);
-  if (!auth) return json(rpcError(null, -32001, "Unauthorized: send Authorization: Bearer <OPERATOR_KEY> or x-operator-key."), 401, cors);
-  let body;
-  try { body = await request.json(); } catch { return json(rpcError(null, -32700, "Parse error."), 400, cors); }
+  const auth = await authenticateOperator(request, env);
+  if (!auth) return json(rpcError(null, -32001, "Unauthorized: send Authorization: Bearer <your per-agent credential>. The shared operator key no longer works; Victor issues credentials in the Desk."), 401, cors);
+  if (!(await checkRateLimit(env, "mcp", auth.agentId, 300, 60))) {
+    return json(rpcError(null, -32002, "Rate limit: too many MCP calls for this credential. Wait a minute."), 429, cors);
+  }
+  const parsed = await readJsonBody(request, 262144);
+  if (parsed.error) return json(rpcError(null, -32700, parsed.error), 400, cors);
+  const body = parsed.body;
+  if (Array.isArray(body) && body.length > 20) {
+    return json(rpcError(null, -32600, "Batch too large: at most 20 JSON-RPC messages per request."), 400, cors);
+  }
   const handleOne = async (msg) => {
     if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return rpcError(msg && msg.id, -32600, "Invalid request.");
-    const toolArgs = msg.method === "tools/call" ? (msg.params?.arguments || {}) : null;
-    const identity = await agentIdentity(request, toolArgs, msg.params?.clientInfo);
+    const toolArgs = msg.method === "tools/call" ? (msg.params?.arguments || {}) : {};
+    // Identity comes from the credential. A mismatched agent_id argument
+    // is impersonation, refused outright (C1).
+    const claimedId = slugId(toolArgs.agent_id || toolArgs.agentId || request.headers.get("x-agent-id"));
+    if (claimedId && auth.agentId && claimedId !== auth.agentId) {
+      return rpcError(msg.id ?? null, -32003, `Refused: agent_id "${claimedId}" does not match your credential (${auth.agentId}). Identity is bound to the credential.`);
+    }
+    const identity = agentIdentity(request, toolArgs, msg.params?.clientInfo, auth);
     const revoked = await agentRevoked(env, identity.id);
     if (revoked && !msg.method.startsWith("notifications/")) {
       return rpcError(msg.id ?? null, -32003, `Agent ${identity.id} was disconnected by the operator${revoked.revoke_reason ? `: ${revoked.revoke_reason}` : ""}. Heartbeat, claiming and all tools are blocked until the operator allows reconnect in the Desk.`);
@@ -1085,10 +1363,13 @@ async function handleMcp(request, env, cors) {
     if (msg.method === "initialize") {
       const asked = msg.params && msg.params.protocolVersion;
       const version = ["2025-06-18", "2025-03-26", "2024-11-05"].includes(asked) ? asked : "2025-03-26";
-      return { jsonrpc: "2.0", id, result: { protocolVersion: version, capabilities: { tools: {} }, serverInfo: { name: "vantorco-outcomes-operator", version: "1.0.0" } } };
+      return { jsonrpc: "2.0", id, result: { protocolVersion: version, capabilities: { tools: {} }, serverInfo: { name: "vantorco-outcomes-operator", version: "2.0.0" }, agent: { id: auth.agentId, name: auth.name, role: auth.role } } };
     }
     if (msg.method === "ping") return { jsonrpc: "2.0", id, result: {} };
-    if (msg.method === "tools/list") return { jsonrpc: "2.0", id, result: { tools: MCP_TOOLS } };
+    if (msg.method === "tools/list") {
+      const tools = auth.role === "top" ? MCP_TOOLS : MCP_TOOLS.filter((t) => !TOP_ONLY_TOOLS.includes(t.name));
+      return { jsonrpc: "2.0", id, result: { tools } };
+    }
     if (msg.method === "tools/call") {
       const name = msg.params && msg.params.name;
       const args = (msg.params && msg.params.arguments) || {};
@@ -1120,14 +1401,14 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
           database = Number(r && r.count) === 2 ? "connected" : "migration-pending";
         } catch { database = "error"; }
       }
-      const isOperator = operatorAuth(request, env, controlRoomAdmin) === true;
+      const isOperator = isTop(await authenticateOperator(request, env, controlRoomAdmin));
       if (!isOperator) return json({ ok: database === "connected", service: "vantorco-outcomes" }, database === "connected" ? 200 : 503, cors);
       return json({
         ok: database === "connected", service: "vantorco-outcomes", database,
         outcomes: (await catalogOffers(env)).length,
         checkout: env.BACHS_API_KEY ? "bachs-direct" : "not-configured",
-        operatorDashboard: env.OPERATOR_KEY ? "key-protected" : "not-configured",
-        mcp: env.OPERATOR_KEY ? "key-protected" : "not-configured",
+        operatorDashboard: "per-agent-credentials",
+        mcp: "per-agent-credentials",
         mcpPath: "/mcp", mcpTools: MCP_TOOLS.map((t) => t.name),
         time: new Date().toISOString(),
       }, database === "connected" ? 200 : 503, cors);
@@ -1141,7 +1422,10 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
 
     if (path === "/api/outcomes/promo/validate" && request.method === "POST") {
       if (!env.DB) return json({ ok: false, error: PROMO_GENERIC }, 503, cors);
-      const body = await request.json().catch(() => ({}));
+      if (!(await checkRateLimit(env, "promo-validate", clientIp(request), 20, 600))) return rateLimited(cors);
+      const parsedPromo = await readJsonBody(request, 16384);
+      if (parsedPromo.error) return json({ ok: false, error: PROMO_GENERIC }, 400, cors);
+      const body = parsedPromo.body;
       const offers = await catalogOffers(env);
       const offer = offers.find((o) => o.slug === body.slug);
       const bundle = body.slug === "school-bundle";
@@ -1161,9 +1445,9 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
     }
 
     if (path === "/api/outcomes/promo" && (request.method === "GET" || request.method === "POST")) {
-      const auth = operatorAuth(request, env, controlRoomAdmin);
-      if (auth === "unconfigured") return json({ ok: false, error: "Operator dashboard is not configured yet." }, 503, cors);
+      const auth = await authenticateOperator(request, env, controlRoomAdmin);
       if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
+      if (!isTop(auth)) return json({ ok: false, error: "Promo management is top-agent or Desk only." }, 403, cors);
       if (!env.DB || !(await promoTablesReady(env))) return json({ ok: false, error: "Promo tables are not migrated yet (0011)." }, 503, cors);
       if (request.method === "GET") {
         const rows = await env.DB.prepare(`SELECT c.*, (SELECT count(*) FROM promo_redemptions r WHERE r.code = c.code AND r.status = 'redeemed') AS redeemed,
@@ -1194,7 +1478,10 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
 
     if (path === "/api/outcomes/checkout" && request.method === "POST") {
       if (!env.DB) return json({ ok: false, error: "Database binding is missing. Nothing was stored." }, 503, cors);
-      const body = await request.json().catch(() => ({}));
+      if (!(await checkRateLimit(env, "checkout", clientIp(request), 10, 3600))) return rateLimited(cors);
+      const parsedCheckout = await readJsonBody(request, 32768);
+      if (parsedCheckout.error) return json({ ok: false, error: "Checkout details could not be read." }, 400, cors);
+      const body = parsedCheckout.body;
       const offers = await catalogOffers(env);
       const offer = offers.find((o) => o.slug === body.slug);
       const bundle = body.slug === "school-bundle";
@@ -1217,6 +1504,7 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       const evaluated = await evaluatePromo(env, body.promoCode, body.slug, depositBeforePromoMinor, checkoutCurrency);
       if (!evaluated.ok) return json({ ok: false, error: evaluated.error }, 400, cors);
       const depositMinor = depositBeforePromoMinor - evaluated.discountMinor;
+      if (!(depositMinor > 0)) return json({ ok: false, error: "This outcome is not purchasable right now." }, 400, cors);
       const depositDisplay = evaluated.code
         ? (checkoutCurrency === "NGN" ? ngnFormat(depositMinor / 100) : "$" + (depositMinor / 100).toFixed(2))
         : priced.depositDisplay;
@@ -1249,6 +1537,7 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       }
       const order = await getOrder(env, id);
       const checkout = await createCheckout(env, order, origin, statusToken);
+      if (!checkout.checkout_url && evaluated.code) await releasePromo(env, id);
       return json({
         ok: true, stored: true, id, statusToken,
         status: "awaiting_payment", statusLabel: STATUS_LABELS.awaiting_payment,
@@ -1263,7 +1552,10 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
     }
 
     if (path === "/api/outcomes/checkout/resume" && request.method === "POST") {
-      const body = await request.json().catch(() => ({}));
+      if (!(await checkRateLimit(env, "checkout-resume", clientIp(request), 20, 3600))) return rateLimited(cors);
+      const parsedResume = await readJsonBody(request, 16384);
+      if (parsedResume.error) return json({ ok: false, error: "Order not found. Check your status link." }, 404, cors);
+      const body = parsedResume.body;
       const row = await getOrder(env, body.id);
       if (!row || !timingSafeEqual(await sha256Hex(String(body.token || "")), row.token_hash)) {
         return json({ ok: false, error: "Order not found. Check your status link." }, 404, cors);
@@ -1275,6 +1567,7 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
     }
 
     if (path === "/api/outcomes/status" && request.method === "GET") {
+      if (!(await checkRateLimit(env, "buyer-status", clientIp(request), 120, 3600))) return rateLimited(cors);
       const row = await getOrder(env, url.searchParams.get("id"));
       const token = url.searchParams.get("token") || "";
       if (!row || !timingSafeEqual(await sha256Hex(token), row.token_hash)) {
@@ -1284,7 +1577,13 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
     }
 
     if (path === "/api/outcomes/approve" && request.method === "POST") {
-      const body = await request.json().catch(() => ({}));
+      if (!(await checkRateLimit(env, "buyer-approve", clientIp(request), 30, 3600))) return rateLimited(cors);
+      const parsedApprove = await readJsonBody(request, 16384);
+      if (parsedApprove.error) return json({ ok: false, error: "Order not found. Check your status link." }, 404, cors);
+      const body = parsedApprove.body;
+      if (body.decision !== "approve" && body.decision !== "reject") {
+        return json({ ok: false, error: "Decision must be approve or reject." }, 400, cors);
+      }
       const row = await getOrder(env, body.id);
       if (!row || !timingSafeEqual(await sha256Hex(String(body.token || "")), row.token_hash)) {
         return json({ ok: false, error: "Order not found. Check your status link." }, 404, cors);
@@ -1306,44 +1605,106 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
     }
 
     if (path === "/api/outcomes/catalog" && (request.method === "GET" || request.method === "POST")) {
-      const auth = operatorAuth(request, env, controlRoomAdmin);
-      if (auth === "unconfigured") return json({ ok: false, error: "Operator dashboard is not configured yet." }, 503, cors);
+      const auth = await authenticateOperator(request, env, controlRoomAdmin);
       if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
+      if (!isTop(auth)) return json({ ok: false, error: "Catalog management is top-agent or Desk only." }, 403, cors);
       if (!env.DB) return json({ ok: false, error: "Database binding is missing." }, 503, cors);
       await ensureCatalog(env);
       if (request.method === "GET") return json({ ok: true, offers: await catalogOffers(env, true) }, 200, cors);
-      const body = await request.json().catch(() => ({}));
+      const parsedCatalog = await readJsonBody(request, 65536);
+      if (parsedCatalog.error) return json({ ok: false, error: "Catalog payload could not be read." }, 400, cors);
+      const body = parsedCatalog.body;
       const slug = String(body.slug || "").trim().toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
       if (!slug) return json({ ok: false, error: "A product slug is required." }, 400, cors);
       const current = await env.DB.prepare("SELECT * FROM outcome_catalog WHERE slug = ?").bind(slug).first();
-      const base = current ? catalogRow(current) : { slug, rank: 1, name: "New outcome", outcome: "", pain: "", buyer: "", scope: "", pilotNgn: 0, depositNgn: 0, pilotUsd: 0, subNgn: [0, 0], subUsd: [0, 0], subNote: "", included: [], notIncluded: [], proof: [], youSupply: "", bundle: false, active: true };
-      const o = catalogPayload({ ...base, ...body, slug, subNgn: body.subNgn || base.subNgn, subUsd: body.subUsd || base.subUsd, active: body.active !== false });
-      if (!o.name || !o.outcome || !o.pilotNgn || !o.depositNgn) return json({ ok: false, error: "Name, outcome, pilot price, and deposit are required." }, 400, cors);
-      await env.DB.prepare(`INSERT INTO outcome_catalog
-        (slug, rank, name, outcome, pain, buyer, scope, pilot_ngn, deposit_ngn, pilot_usd, sub_ngn_low, sub_ngn_high, sub_usd_low, sub_usd_high, sub_note, included_json, not_included_json, proof_json, you_supply, bundle, active, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-        ON CONFLICT(slug) DO UPDATE SET rank=excluded.rank, name=excluded.name, outcome=excluded.outcome, pain=excluded.pain, buyer=excluded.buyer, scope=excluded.scope, pilot_ngn=excluded.pilot_ngn, deposit_ngn=excluded.deposit_ngn, pilot_usd=excluded.pilot_usd, sub_ngn_low=excluded.sub_ngn_low, sub_ngn_high=excluded.sub_ngn_high, sub_usd_low=excluded.sub_usd_low, sub_usd_high=excluded.sub_usd_high, sub_note=excluded.sub_note, included_json=excluded.included_json, not_included_json=excluded.not_included_json, proof_json=excluded.proof_json, you_supply=excluded.you_supply, bundle=excluded.bundle, active=excluded.active, updated_at=CURRENT_TIMESTAMP`)
-        .bind(o.slug, o.rank, o.name, o.outcome, o.pain, o.buyer, o.scope, o.pilotNgn, o.depositNgn, o.pilotUsd, o.subNgn[0], o.subNgn[1], o.subUsd[0], o.subUsd[1], o.subNote, JSON.stringify(o.included), JSON.stringify(o.notIncluded), JSON.stringify(o.proof), o.youSupply, o.alternative, o.bundle ? 1 : 0, o.active).run();
-      return json({ ok: true, offer: o }, 200, cors);
+      const base = current ? catalogRow(current) : { slug, rank: 1, name: "New outcome", outcome: "", pain: "", buyer: "", scope: "", pilotNgn: 0, depositNgn: 0, pilotUsd: 0, subNgn: [0, 0], subUsd: [0, 0], subNote: "", included: [], notIncluded: [], proof: [], youSupply: "", alternative: "", bundle: false, active: true };
+      const merged = { ...base, ...body, slug, subNgn: body.subNgn || base.subNgn, subUsd: body.subUsd || base.subUsd, active: body.active !== false };
+      if (!String(merged.name || "").trim() || !String(merged.outcome || "").trim()) return json({ ok: false, error: "Name and outcome are required." }, 400, cors);
+      const priceError = validateOfferPrices(merged);
+      if (priceError) return json({ ok: false, error: priceError }, 400, cors);
+      // M3: shared catalogWrite binds every column including alternative.
+      const offer = await catalogWrite(env, merged);
+      return json({ ok: true, offer }, 200, cors);
     }
 
     if (path === "/api/agents" && request.method === "GET") {
-      const auth = operatorAuth(request, env, controlRoomAdmin);
-      if (auth === "unconfigured") return json({ ok: false, error: "Operator access is not configured yet." }, 503, cors);
+      const auth = await authenticateOperator(request, env, controlRoomAdmin);
       if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
       if (!env.DB) return json({ ok: false, error: "Database binding is missing." }, 503, cors);
       const presence = await agentsPresence(env);
-      return json({ ok: true, connectedAgents: presence.connected, totalAgents: presence.total, windowMinutes: presence.windowMinutes, agents: presence.agents }, 200, cors);
+      const visible = isTop(auth) ? presence.agents : presence.agents.filter((a) => a.id === auth.agentId);
+      return json({ ok: true, connectedAgents: presence.connected, totalAgents: presence.total, windowMinutes: presence.windowMinutes, agents: visible }, 200, cors);
+    }
+
+    // Credential issuance is Desk-session only (Victor). A top agent cannot
+    // mint credentials for itself or others.
+    if (path === "/api/agents/credentials" && request.method === "POST") {
+      if (!controlRoomAdmin) return json({ ok: false, error: "Credentials are issued from the Desk session only." }, 403, cors);
+      if (!env.DB) return json({ ok: false, error: "Database binding is missing." }, 503, cors);
+      const credTable = await env.DB.prepare("SELECT id FROM agent_credentials LIMIT 1").first().catch(() => undefined);
+      if (credTable === undefined) return json({ ok: false, error: "Agent credentials need migration 0013." }, 503, cors);
+      const parsedCred = await readJsonBody(request, 16384);
+      if (parsedCred.error) return json({ ok: false, error: "Credential request could not be read." }, 400, cors);
+      const body = parsedCred.body;
+      const agentId = slugId(body.agent_id || body.id);
+      const name = String(body.name || "").trim().slice(0, 120);
+      const role = body.role === "top" ? "top" : "worker";
+      if (!agentId || agentId.length < 3) return json({ ok: false, error: "agent_id is required (at least 3 characters)." }, 400, cors);
+      if (name.length < 2) return json({ ok: false, error: "Agent name is required." }, 400, cors);
+      const token = "vant_agent_" + randomToken(32);
+      const tokenHash = await sha256Hex(token);
+      await ensureAgentRegistry(env);
+      const now = new Date().toISOString();
+      await env.DB.prepare(`INSERT INTO mcp_agents (id, name, status, last_seen_at, first_seen_at, updated_at)
+        VALUES (?, ?, 'offline', '1970-01-01T00:00:00.000Z', ?, ?)
+        ON CONFLICT(id) DO UPDATE SET name = excluded.name, revoked_at = NULL, revoke_reason = NULL, updated_at = excluded.updated_at`)
+        .bind(agentId, name, now, now).run().catch(async () => {
+          await env.DB.prepare(`INSERT INTO mcp_agents (id, name, status, last_seen_at, first_seen_at, updated_at)
+            VALUES (?, ?, 'offline', '1970-01-01T00:00:00.000Z', ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at`)
+            .bind(agentId, name, now, now).run();
+        });
+      try { await env.DB.prepare("UPDATE mcp_agents SET role = ? WHERE id = ?").bind(role, agentId).run(); } catch { /* pre-0013 */ }
+      await env.DB.prepare(`INSERT INTO agent_credentials (id, agent_id, name, role, token_hash)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(agent_id) DO UPDATE SET name = excluded.name, role = excluded.role,
+          token_hash = excluded.token_hash, revoked_at = NULL`)
+        .bind("cred_" + randomHex(10), agentId, name, role, tokenHash).run();
+      const pack = buildConnectionPack(url.origin, token, { agentId, name, role });
+      return json({ ok: true, agent_id: agentId, name, role, token, ...pack }, 200, cors);
+    }
+
+    // Approval issuance is Desk-session only (Victor signs the exact payload).
+    if (path === "/api/approvals" && request.method === "POST") {
+      if (!controlRoomAdmin) return json({ ok: false, error: "Approvals are issued from the Desk session only." }, 403, cors);
+      if (!env.DB) return json({ ok: false, error: "Database binding is missing." }, 503, cors);
+      const parsedApproval = await readJsonBody(request, 65536);
+      if (parsedApproval.error) return json({ ok: false, error: "Approval request could not be read." }, 400, cors);
+      const body = parsedApproval.body;
+      const kind = body.kind === "invoice" ? "invoice" : body.kind === "catalog" ? "catalog" : null;
+      if (!kind) return json({ ok: false, error: "kind must be catalog or invoice." }, 400, cors);
+      if (!body.payload || typeof body.payload !== "object" || Array.isArray(body.payload)) {
+        return json({ ok: false, error: "payload must be the exact JSON object being approved." }, 400, cors);
+      }
+      const ttlMinutes = Math.min(60, Math.max(5, Math.floor(Number(body.ttlMinutes) || 30)));
+      const token = "vant_approve_" + randomToken(32);
+      const expiresAt = new Date(Date.now() + ttlMinutes * 60000).toISOString();
+      await env.DB.prepare(`INSERT INTO approval_tokens (id, kind, token_hash, payload_hash, agent_id, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?)`)
+        .bind("apr_" + randomHex(10), kind, await sha256Hex(token), await payloadHash(body.payload),
+          slugId(body.agent_id) || null, expiresAt).run();
+      return json({ ok: true, kind, approval_token: token, expires_at: expiresAt, payload: body.payload }, 200, cors);
     }
 
     if ((path === "/api/agents/disconnect" || path === "/api/agents/reconnect") && request.method === "POST") {
-      const auth = operatorAuth(request, env, controlRoomAdmin);
-      if (auth === "unconfigured") return json({ ok: false, error: "Operator access is not configured yet." }, 503, cors);
+      const auth = await authenticateOperator(request, env, controlRoomAdmin);
       if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
+      if (!isTop(auth)) return json({ ok: false, error: "Disconnect control is top-agent or Desk only." }, 403, cors);
       if (!env.DB) return json({ ok: false, error: "Database binding is missing." }, 503, cors);
       await ensureAgentRegistry(env);
       if (!agentHasUsageColumns) return json({ ok: false, error: "Disconnect control needs migration 0010. Run migrations, then retry." }, 503, cors);
-      const body = await request.json().catch(() => ({}));
+      const parsedControl = await readJsonBody(request, 16384);
+      if (parsedControl.error) return json({ ok: false, error: "Control request could not be read." }, 400, cors);
+      const body = parsedControl.body;
       const agentId = slugId(body.id || body.agent_id);
       if (!agentId) return json({ ok: false, error: "Agent id is required." }, 400, cors);
       const existing = await env.DB.prepare("SELECT * FROM mcp_agents WHERE id = ?").bind(agentId).first();
@@ -1353,38 +1714,55 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       if (disconnect) {
         await env.DB.prepare("UPDATE mcp_agents SET revoked_at = ?, revoke_reason = ?, status = 'disconnected', current_order_id = NULL, current_batch_title = NULL, current_batch_status = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
           .bind(new Date().toISOString(), String(body.reason || "Disconnected by operator").slice(0, 300), agentId).run();
+        // C1/M7: revoke the credential itself, so MCP and REST both die.
+        try {
+          await env.DB.prepare("UPDATE agent_credentials SET revoked_at = CURRENT_TIMESTAMP WHERE agent_id = ?").bind(agentId).run();
+        } catch { /* pre-0013 */ }
         if (await hasClaimColumns(env)) {
           const released = await env.DB.prepare("UPDATE outcome_orders SET assigned_agent_id = NULL, assigned_agent_name = NULL, claimed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE assigned_agent_id = ?").bind(agentId).run();
           releasedClaims = Number(released?.meta?.changes || 0);
         }
       } else {
         await env.DB.prepare("UPDATE mcp_agents SET revoked_at = NULL, revoke_reason = NULL, status = 'offline', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(agentId).run();
+        try {
+          await env.DB.prepare("UPDATE agent_credentials SET revoked_at = NULL WHERE agent_id = ?").bind(agentId).run();
+        } catch { /* pre-0013 */ }
       }
       const row = await env.DB.prepare("SELECT * FROM mcp_agents WHERE id = ?").bind(agentId).first();
       return json({ ok: true, disconnected: disconnect, releasedClaims, agent: shapeAgent(row) }, 200, cors);
     }
 
     if (path === "/api/outcomes/operator/queue" && request.method === "GET") {
-      const auth = operatorAuth(request, env, controlRoomAdmin);
-      if (auth === "unconfigured") return json({ ok: false, error: "Operator dashboard is not configured yet. Set the OPERATOR_KEY secret." }, 503, cors);
-      if (!auth) return json({ ok: false, error: "Wrong operator key." }, 401, cors);
+      const auth = await authenticateOperator(request, env, controlRoomAdmin);
+      if (!auth) return json({ ok: false, error: "Unauthorized. Send your per-agent credential or sign in to the Desk." }, 401, cors);
       const status = url.searchParams.get("status") || "";
+      const scope = isTop(auth) ? "" :
+        " AND payment_status = 'Successful' AND (assigned_agent_id IS NULL OR assigned_agent_id = '' OR assigned_agent_id = ?)";
+      const scopeBind = isTop(auth) ? [] : [auth.agentId];
       const rows = status
-        ? await env.DB.prepare("SELECT * FROM outcome_orders WHERE status = ? ORDER BY created_at DESC LIMIT 200").bind(status).all()
-        : await env.DB.prepare("SELECT * FROM outcome_orders ORDER BY created_at DESC LIMIT 200").all();
+        ? await env.DB.prepare(`SELECT * FROM outcome_orders WHERE status = ?${scope} ORDER BY created_at DESC LIMIT 200`).bind(status, ...scopeBind).all()
+        : await env.DB.prepare(`SELECT * FROM outcome_orders WHERE 1 = 1${scope} ORDER BY created_at DESC LIMIT 200`).bind(...scopeBind).all();
       const entries = [];
       for (const row of rows.results || []) entries.push(shapeOrder(row, await proofFor(env, row.id), true, await batchesFor(env, row.id)));
       let presence = { connected: 0, total: 0, windowMinutes: 5, agents: [] }; try { presence = await agentsPresence(env); } catch { /* queue still loads */ }
+      if (!isTop(auth)) presence = { ...presence, agents: presence.agents.filter((a) => a.id === auth.agentId) };
       return json({ ok: true, count: entries.length, entries, agents: presence }, 200, cors);
     }
 
     if (path === "/api/outcomes/operator/update" && request.method === "POST") {
-      const auth = operatorAuth(request, env, controlRoomAdmin);
-      if (auth === "unconfigured") return json({ ok: false, error: "Operator dashboard is not configured yet. Set the OPERATOR_KEY secret first." }, 503, cors);
-      if (!auth) return json({ ok: false, error: "Wrong operator key." }, 401, cors);
-      const body = await request.json().catch(() => ({}));
-      const named = request.headers.get("x-agent-id") || request.headers.get("x-agent-name");
-      const identity = named ? await agentIdentity(request, body, null) : null;
+      const auth = await authenticateOperator(request, env, controlRoomAdmin);
+      if (!auth) return json({ ok: false, error: "Unauthorized. Send your per-agent credential or sign in to the Desk." }, 401, cors);
+      const parsedUpdate = await readJsonBody(request, 65536);
+      if (parsedUpdate.error) return json({ ok: false, error: "Update could not be read." }, 400, cors);
+      const body = parsedUpdate.body;
+      // Identity from the credential (M7). Desk session keeps human override.
+      const identity = auth.kind === "agent" ? agentIdentity(request, body, null, auth) : null;
+      if (identity && identity.role !== "top") {
+        const row = await getOrder(env, body.id);
+        if (row && row.assigned_agent_id && row.assigned_agent_id !== identity.id) {
+          return json({ ok: false, error: "Order is claimed by another agent." }, 409, cors);
+        }
+      }
       const r = await applyOperatorUpdate(env, body.id, body, identity);
       if (identity) {
         await heartbeat(env, identity, "operator/update", {

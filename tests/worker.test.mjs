@@ -43,6 +43,9 @@ function makeEnv({ throughMigration = "9999" } = {}) {
     BACHS_API_KEY: "test-bachs-key",
     BACHS_WEBHOOK_SECRET: "test-webhook-secret",
     FRONTEND_ORIGIN: "https://example.test",
+    // Pre-0013 databases have no credential table; legacy key is the
+    // break-glass path there. Full-schema envs must reject it.
+    ...(throughMigration < "0013" ? { ALLOW_LEGACY_OPERATOR_KEY: "true" } : {}),
     ASSETS: { fetch: async () => new Response("asset", { status: 404 }) },
   };
   return { env, db };
@@ -51,7 +54,7 @@ function makeEnv({ throughMigration = "9999" } = {}) {
 async function call(env, path, { method = "GET", body, headers = {} } = {}) {
   const response = await worker.fetch(new Request(`https://worker.test${path}`, {
     method,
-    headers: { "Content-Type": "application/json", ...headers },
+    headers: { "Content-Type": "application/json", Origin: "https://example.test", "x-vantor-desk": "1", ...headers },
     body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
   }), env);
   const text = await response.text();
@@ -74,10 +77,50 @@ async function hmacHex(text, secret) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+const adminCookies = new WeakMap();
+async function adminCookie(env) {
+  if (!adminCookies.has(env)) {
+    const login = await call(env, "/api/auth/login", {
+      method: "POST", body: { email: "admin@example.com", password: "correct-horse-battery" },
+    });
+    assert.equal(login.status, 200);
+    adminCookies.set(env, login.headers.get("set-cookie").split(";")[0]);
+  }
+  return adminCookies.get(env);
+}
+const credentialCache = new WeakMap();
+async function issueCredential(env, agentId, role = "top", name = agentId) {
+  if (!credentialCache.has(env)) credentialCache.set(env, new Map());
+  const cache = credentialCache.get(env);
+  const key = `${agentId}:${role}`;
+  if (!cache.has(key)) {
+    const res = await call(env, "/api/agents/credentials", {
+      method: "POST", headers: { Cookie: await adminCookie(env) },
+      body: { agent_id: agentId, name, role },
+    });
+    if (res.status !== 200) return null; // pre-0013: legacy break-glass
+    cache.set(key, res.json.token);
+  }
+  return cache.get(key);
+}
+async function agentHeaders(env, agentId = "test-agent", role = "top", name) {
+  const token = await issueCredential(env, agentId, role, name || agentId);
+  return { Authorization: `Bearer ${token || "test-operator-key"}` };
+}
+async function issueApproval(env, kind, payload, agentId) {
+  const res = await call(env, "/api/approvals", {
+    method: "POST", headers: { Cookie: await adminCookie(env) },
+    body: { kind, payload, agent_id: agentId },
+  });
+  assert.equal(res.status, 200, res.text);
+  return res.json.approval_token;
+}
 async function mcp(env, method, params, headers = {}) {
+  const agentId = params?.arguments?.agent_id || "test-agent";
+  const auth = headers.Authorization ? {} : await agentHeaders(env, agentId, "top", params?.arguments?.agent_name);
   return call(env, "/mcp", {
     method: "POST",
-    headers: { Authorization: "Bearer test-operator-key", "user-agent": "test-agent/1.0", ...headers },
+    headers: { ...auth, "user-agent": "test-agent/1.0", ...headers },
     body: { jsonrpc: "2.0", id: 1, method, params },
   });
 }
@@ -145,7 +188,7 @@ test("auth status and public health leak no admin email or config detail", async
   const outcomesHealth = await call(env, "/api/outcomes/health");
   assert.equal(outcomesHealth.json.ok, true);
   assert.equal(outcomesHealth.json.mcpTools, undefined);
-  const operatorHealth = await call(env, "/api/outcomes/health", { headers: { Authorization: "Bearer test-operator-key" } });
+  const operatorHealth = await call(env, "/api/outcomes/health", { headers: await agentHeaders(env) });
   assert.ok(operatorHealth.json.mcpTools.includes("agents_list"));
 });
 
@@ -333,7 +376,7 @@ test("approval gate and batch history: no overlap, buyer decides, proof closes, 
 
   // Operator cannot approve their own batch through the REST update.
   const selfApprove = await call(env, "/api/outcomes/operator/update", {
-    method: "POST", headers: { Authorization: "Bearer test-operator-key" },
+    method: "POST", headers: await agentHeaders(env),
     body: { id: "vo_abcdef0123456789", status: "approved" },
   });
   assert.equal(selfApprove.status, 409);
@@ -396,7 +439,7 @@ test("presence expires: connected to idle to offline, legacy timestamps read as 
   assert.equal(toolResult(beat).agents.find((a) => a.id === "presence-agent").presence, "connected");
 
   const listAgents = async () => {
-    const res = await call(env, "/api/agents", { headers: { Authorization: "Bearer test-operator-key" } });
+    const res = await call(env, "/api/agents", { headers: await agentHeaders(env) });
     assert.equal(res.status, 200);
     return res.json.agents.find((a) => a.id === "presence-agent");
   };
@@ -418,7 +461,7 @@ test("presence expires: connected to idle to offline, legacy timestamps read as 
   const legacy = new Date(Date.now() - 2 * 60000).toISOString().slice(0, 19).replace("T", " ");
   db.prepare("INSERT INTO mcp_agents (id, name, status, last_seen_at, first_seen_at) VALUES ('legacy-agent', 'Legacy', 'connected', ?, ?)")
     .run(legacy, legacy);
-  const res = await call(env, "/api/agents", { headers: { Authorization: "Bearer test-operator-key" } });
+  const res = await call(env, "/api/agents", { headers: await agentHeaders(env) });
   const legacyAgent = res.json.agents.find((a) => a.id === "legacy-agent");
   assert.equal(legacyAgent.presence, "connected");
   assert.ok(legacyAgent.lastSeenAt.endsWith("Z"));
@@ -582,19 +625,29 @@ test("MCP connection pack is admin-only and copy-ready", async () => {
   assert.equal(unauth.status, 401);
   assert.ok(!unauth.text.includes("test-operator-key"));
 
-  const login = await call(env, "/api/auth/login", {
-    method: "POST",
-    body: { email: "admin@example.com", password: "correct-horse-battery" },
+  const cookie = await adminCookie(env);
+  const template = await call(env, "/api/mcp-connection", { headers: { Cookie: cookie } });
+  assert.equal(template.status, 200);
+  assert.equal(template.json.url, "https://worker.test/mcp");
+  assert.ok(!template.text.includes("test-operator-key"), "template carries no secret");
+  assert.ok(template.json.tools.includes("catalog_create"));
+  assert.ok(template.json.tools.includes("create_invoice"));
+
+  const issued = await call(env, "/api/agents/credentials", {
+    method: "POST", headers: { Cookie: cookie },
+    body: { agent_id: "pack-agent", name: "Pack Agent", role: "worker" },
   });
-  assert.equal(login.status, 200);
-  const cookie = login.headers.get("set-cookie").split(";")[0];
-  const pack = await call(env, "/api/mcp-connection", { headers: { Cookie: cookie } });
-  assert.equal(pack.status, 200);
-  assert.equal(pack.json.url, "https://worker.test/mcp");
-  assert.ok(pack.json.config.includes("test-operator-key"));
-  assert.ok(pack.json.prompt.includes("claim_next"));
-  assert.ok(pack.json.prompt.includes("agent_heartbeat"));
-  assert.ok(pack.json.tools.includes("upload_proof"));
+  assert.equal(issued.status, 200);
+  assert.match(issued.json.token, /^vant_agent_/);
+  assert.ok(issued.json.config.includes(issued.json.token));
+  assert.ok(issued.json.prompt.includes("claim_next"));
+  assert.ok(!issued.json.tools.includes("create_invoice"), "worker pack has no top tools");
+  // The issued credential actually authenticates, bound to its identity.
+  const beat = await call(env, "/mcp", {
+    method: "POST", headers: { Authorization: `Bearer ${issued.json.token}` },
+    body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "agent_heartbeat", arguments: {} } },
+  });
+  assert.equal(toolResult(beat).you, "pack-agent");
 });
 
 test("agent tokens reported per agent; disconnect revokes heartbeat and claim, reconnect restores", async () => {
@@ -618,18 +671,18 @@ test("agent tokens reported per agent; disconnect revokes heartbeat and claim, r
   const claim = await mcp(env, "tools/call", { name: "claim_next", arguments: { agent_id: "token-agent", agent_name: "Token Agent" } });
   assert.equal(toolResult(claim).claimed, true);
   const disconnected = await call(env, "/api/agents/disconnect", {
-    method: "POST", headers: { Authorization: "Bearer test-operator-key" },
+    method: "POST", headers: { Cookie: await adminCookie(env) },
     body: { id: "token-agent", reason: "Operator test disconnect" },
   });
   assert.equal(disconnected.status, 200);
   assert.equal(disconnected.json.agent.presence, "disconnected");
   assert.equal(disconnected.json.releasedClaims, 1);
   const blockedBeat = await mcp(env, "tools/call", { name: "agent_heartbeat", arguments: { agent_id: "token-agent", agent_name: "Token Agent" } });
-  assert.match(blockedBeat.json.error.message, /disconnected by the operator/);
+  assert.equal(blockedBeat.status, 401, "revoked credential dies at the door");
   const blockedClaim = await mcp(env, "tools/call", { name: "claim_next", arguments: { agent_id: "token-agent", agent_name: "Token Agent" } });
-  assert.match(blockedClaim.json.error.message, /blocked/);
+  assert.equal(blockedClaim.status, 401);
   const reconnected = await call(env, "/api/agents/reconnect", {
-    method: "POST", headers: { Authorization: "Bearer test-operator-key" }, body: { id: "token-agent" },
+    method: "POST", headers: { Cookie: await adminCookie(env) }, body: { id: "token-agent" },
   });
   assert.equal(reconnected.status, 200);
   assert.equal(reconnected.json.agent.revokedAt, null);
@@ -662,7 +715,14 @@ test("mcp create_invoice approval gate, exact amount, link and whatsapp return",
   assert.match(mismatch.error, /Exact amount gate/);
   assert.equal(count(), 0);
 
-  const made = toolResult(await mcp(env, "tools/call", { name: "create_invoice", arguments: { ...base, buyer_agreed_exact_amount_and_terms: true } }));
+  const noApproval = toolResult(await mcp(env, "tools/call", { name: "create_invoice", arguments: { ...base, buyer_agreed_exact_amount_and_terms: true } }));
+  assert.equal(noApproval.ok, false);
+  assert.match(noApproval.error, /approval_token is required/);
+  assert.equal(count(), 0);
+
+  const approvalToken = await issueApproval(env, "invoice",
+    { client_name: base.client_name, currency: "NGN", expected_total_minor: 6250000, terms: base.terms }, "invoice-agent");
+  const made = toolResult(await mcp(env, "tools/call", { name: "create_invoice", arguments: { ...base, buyer_agreed_exact_amount_and_terms: true, approval_token: approvalToken } }));
   assert.equal(made.ok, true);
   assert.equal(made.created, true);
   assert.equal(made.status, "Issued");
@@ -680,6 +740,14 @@ test("mcp create_invoice approval gate, exact amount, link and whatsapp return",
   assert.equal(pub.json.total_minor, 6250000);
   assert.equal(pub.json.client_name, "Naseem International Academy");
 
+  // Approval token is single-use: a second distinct invoice with it refuses.
+  const reuse = toolResult(await mcp(env, "tools/call", { name: "create_invoice", arguments: { ...base, buyer_agreed_exact_amount_and_terms: true, approval_token: approvalToken, idempotency_key: "different-key" } }));
+  assert.equal(reuse.ok, false);
+  assert.match(reuse.error, /already used/);
+  assert.equal(count(), 1);
+  // Hash-only storage: no plaintext token in the row.
+  assert.equal(db.prepare("SELECT public_token FROM invoices").get().public_token, null);
+
   const replay = toolResult(await mcp(env, "tools/call", { name: "create_invoice", arguments: { ...base, buyer_agreed_exact_amount_and_terms: true } }));
   assert.equal(replay.ok, true);
   assert.equal(replay.created, false);
@@ -693,15 +761,20 @@ test("mcp create_invoice approval gate, exact amount, link and whatsapp return",
 
 test("promo guardrails: operator-only create, 50 percent cap, generic invalid, discounted checkout, per-email and cap limits", async () => {
   const { env, db } = makeEnv();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ checkout_url: "https://pay.example.test/promo", checkout_id: "chk_promo" });
+  try { await promoGuardrails(env, db); } finally { globalThis.fetch = originalFetch; }
+});
+async function promoGuardrails(env, db) {
   const ng = { "cf-ipcountry": "NG" };
   // No auth: cannot create.
   let r = await call(env, "/api/outcomes/promo", { method: "POST", body: { code: "TEST20", percentOffDeposit: 20 } });
   assert.equal(r.status, 401);
   // Over the 50 percent cap: refused even for the operator.
-  r = await call(env, "/api/outcomes/promo", { method: "POST", headers: { "x-operator-key": "test-operator-key" }, body: { code: "TEST90", percentOffDeposit: 90 } });
+  r = await call(env, "/api/outcomes/promo", { method: "POST", headers: { Cookie: await adminCookie(env) }, body: { code: "TEST90", percentOffDeposit: 90 } });
   assert.equal(r.status, 400);
   // Valid code, max 1 redemption.
-  r = await call(env, "/api/outcomes/promo", { method: "POST", headers: { "x-operator-key": "test-operator-key" }, body: { code: "TEST20", percentOffDeposit: 20, maxRedemptions: 1 } });
+  r = await call(env, "/api/outcomes/promo", { method: "POST", headers: { Cookie: await adminCookie(env) }, body: { code: "TEST20", percentOffDeposit: 20, maxRedemptions: 1 } });
   assert.equal(r.json.ok, true);
   // Validate: 20 percent off the ₦37,500 admissions deposit = ₦7,500 off.
   r = await call(env, "/api/outcomes/promo/validate", { method: "POST", headers: ng, body: { slug: "admissions", promoCode: "test20" } });
@@ -727,44 +800,57 @@ test("promo guardrails: operator-only create, 50 percent cap, generic invalid, d
   r = await checkout("other@example.com");
   assert.equal(r.status, 400);
   assert.equal(r.json.error, "That promo code is not valid for this pilot.");
-});
+}
 
 test("mcp catalog gate: no evidence refuses, snapshot mismatch refuses, create update archive delete audit-logged", async () => {
   const { env, db } = makeEnv();
   const tool = async (name, args) => toolResult(await mcp(env, "tools/call", { name, arguments: { agent_id: "jacky-main", ...args } }));
   const evidence = "Victor 27 Dec voice: based on my approvals Jacky should delete current outcomes and add new ones through MCP.";
+  const offer = { name: "Test Outcome Pilot", outcome: "A test outcome.", pilotNgn: 10000, depositNgn: 5000, pilotUsd: 7, rank: 9 };
+  const approve = (payload) => issueApproval(env, "catalog", payload, "jacky-main");
   // Seeded catalog lists with the provider-cost comparison.
   let r = await tool("catalog_list", {});
   assert.equal(r.ok, true);
   assert.equal(r.count, 5);
   assert.match(r.offers.find((o) => o.slug === "fee-collection").alternative, /10 to 25 percent/);
-  // No approval: refused, nothing created.
-  r = await tool("catalog_create", { slug: "test-outcome", offer: { name: "Test", outcome: "Test outcome", pilotNgn: 10000, depositNgn: 5000 } });
+  // Self-asserted approval is dead: no signed token, nothing created.
+  r = await tool("catalog_create", { slug: "test-outcome", offer, approval_evidence: evidence });
   assert.equal(r.ok, false);
-  assert.match(r.error, /victor_approved_exact_change/);
-  // Approved create works and is audit-logged.
-  r = await tool("catalog_create", { slug: "test-outcome", victor_approved_exact_change: true, approval_evidence: evidence,
-    offer: { name: "Test Outcome Pilot", outcome: "A test outcome.", pilotNgn: 10000, depositNgn: 5000, pilotUsd: 7, rank: 9 } });
+  assert.match(r.error, /approval_token is required/);
+  // Signed approval for the exact payload creates and is audit-logged.
+  r = await tool("catalog_create", { slug: "test-outcome", offer, approval_evidence: evidence,
+    approval_token: await approve({ action: "catalog_create", slug: "test-outcome", offer }) });
   assert.equal(r.ok, true);
   assert.equal(r.action, "created");
-  // Duplicate slug refused.
-  r = await tool("catalog_create", { slug: "test-outcome", victor_approved_exact_change: true, approval_evidence: evidence,
-    offer: { name: "Again", outcome: "Again.", pilotNgn: 10000, depositNgn: 5000 } });
+  // Duplicate slug refused even with a fresh approval.
+  const again = { name: "Again", outcome: "Again.", pilotNgn: 10000, depositNgn: 5000, pilotUsd: 7 };
+  r = await tool("catalog_create", { slug: "test-outcome", offer: again, approval_evidence: evidence,
+    approval_token: await approve({ action: "catalog_create", slug: "test-outcome", offer: again }) });
   assert.equal(r.ok, false);
+  // Approval bound to a different payload refuses and changes nothing.
+  r = await tool("catalog_update", { slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 10000,
+    patch: { pilotNgn: 99999 }, approval_evidence: evidence,
+    approval_token: await approve({ action: "catalog_update", slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 10000, patch: { pilotNgn: 12000 } }) });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /does not match this exact payload/);
+  assert.equal(db.prepare("SELECT pilot_ngn FROM outcome_catalog WHERE slug = 'test-outcome'").get().pilot_ngn, 10000);
   // Snapshot mismatch refuses and changes nothing.
   r = await tool("catalog_update", { slug: "test-outcome", expected_name: "Wrong Name", expected_pilot_ngn: 10000,
-    patch: { pilotNgn: 12000 }, victor_approved_exact_change: true, approval_evidence: evidence });
+    patch: { pilotNgn: 12000 }, approval_evidence: evidence,
+    approval_token: await approve({ action: "catalog_update", slug: "test-outcome", expected_name: "Wrong Name", expected_pilot_ngn: 10000, patch: { pilotNgn: 12000 } }) });
   assert.equal(r.ok, false);
   assert.match(r.error, /does not match/);
   assert.equal(db.prepare("SELECT pilot_ngn FROM outcome_catalog WHERE slug = 'test-outcome'").get().pilot_ngn, 10000);
   // Exact snapshot updates.
   r = await tool("catalog_update", { slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 10000,
-    patch: { pilotNgn: 12000, depositNgn: 6000 }, victor_approved_exact_change: true, approval_evidence: evidence });
+    patch: { pilotNgn: 12000, depositNgn: 6000 }, approval_evidence: evidence,
+    approval_token: await approve({ action: "catalog_update", slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 10000, patch: { pilotNgn: 12000, depositNgn: 6000 } }) });
   assert.equal(r.ok, true);
   assert.equal(r.offer.pilotNgn, 12000);
   // Archive hides it from the public offers endpoint.
   r = await tool("catalog_archive", { slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 12000,
-    victor_approved_exact_change: true, approval_evidence: evidence });
+    approval_evidence: evidence,
+    approval_token: await approve({ action: "catalog_archive", slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 12000 }) });
   assert.equal(r.ok, true);
   const pub = await call(env, "/api/outcomes/offers", { headers: { "cf-ipcountry": "NG" } });
   assert.equal(pub.json.offers.some((o) => o.slug === "test-outcome"), false);
@@ -772,15 +858,232 @@ test("mcp catalog gate: no evidence refuses, snapshot mismatch refuses, create u
   // Delete refused while an order references the slug.
   await seedOrder(db, { id: "vo_catalogorder00001", slug: "test-outcome" });
   r = await tool("catalog_delete", { slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 12000,
-    victor_approved_exact_change: true, approval_evidence: evidence });
+    approval_evidence: evidence,
+    approval_token: await approve({ action: "catalog_delete", slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 12000 }) });
   assert.equal(r.ok, false);
   assert.match(r.error, /catalog_archive/);
   db.prepare("DELETE FROM outcome_orders WHERE slug = 'test-outcome'").run();
   r = await tool("catalog_delete", { slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 12000,
-    victor_approved_exact_change: true, approval_evidence: evidence });
+    approval_evidence: evidence,
+    approval_token: await approve({ action: "catalog_delete", slug: "test-outcome", expected_name: "Test Outcome Pilot", expected_pilot_ngn: 12000 }) });
   assert.equal(r.ok, true);
   assert.equal(r.action, "deleted");
   const audit = db.prepare("SELECT action, agent_id FROM catalog_audit ORDER BY created_at, rowid").all();
   assert.deepEqual(audit.map((a) => a.action), ["create", "update", "archive", "delete"]);
   assert.equal(audit.every((a) => a.agent_id === "jacky-main"), true);
+});
+
+test("adversarial: legacy key dead, worker scoped, impersonation refused", async () => {
+  const { env, db } = makeEnv();
+  await seedOrder(db);
+  const legacy = await call(env, "/mcp", {
+    method: "POST", headers: { Authorization: "Bearer test-operator-key" },
+    body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+  });
+  assert.equal(legacy.status, 401, "shared operator key must be dead by default");
+
+  const workerToken = await issueCredential(env, "worker-1", "worker");
+  const asWorker = (name, args = {}) => call(env, "/mcp", {
+    method: "POST", headers: { Authorization: `Bearer ${workerToken}` },
+    body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+  });
+  for (const tool of ["create_invoice", "catalog_create", "catalog_update", "catalog_archive", "catalog_delete"]) {
+    const r = toolResult(await asWorker(tool, { slug: "admissions" }));
+    assert.equal(r.ok, false, `${tool} must refuse workers`);
+    assert.match(r.error, /top-agent only/);
+  }
+  const list = await call(env, "/mcp", {
+    method: "POST", headers: { Authorization: `Bearer ${workerToken}` },
+    body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+  });
+  const names = list.json.result.tools.map((t) => t.name);
+  assert.ok(!names.includes("create_invoice") && !names.includes("catalog_delete"));
+
+  const impersonate = await asWorker("agent_heartbeat", { agent_id: "jacky-main" });
+  assert.match(impersonate.json.error.message, /does not match your credential/);
+
+  const disconnect = await call(env, "/api/agents/disconnect", {
+    method: "POST", headers: { Authorization: `Bearer ${workerToken}` }, body: { id: "worker-1" },
+  });
+  assert.equal(disconnect.status, 403, "worker cannot disconnect anyone");
+  const promo = await call(env, "/api/outcomes/promo", {
+    method: "POST", headers: { Authorization: `Bearer ${workerToken}` }, body: { code: "EVIL20", percentOffDeposit: 20 },
+  });
+  assert.equal(promo.status, 403);
+  const catalog = await call(env, "/api/outcomes/catalog", {
+    method: "POST", headers: { Authorization: `Bearer ${workerToken}` },
+    body: { slug: "evil", name: "Evil", outcome: "Evil", pilotNgn: 1000, depositNgn: 500, pilotUsd: 1 },
+  });
+  assert.equal(catalog.status, 403);
+  assert.equal(db.prepare("SELECT COUNT(*) AS c FROM outcome_catalog WHERE slug = 'evil'").get().c, 0);
+});
+
+test("adversarial: CSRF, CORS allowlist and security headers", async () => {
+  const { env } = makeEnv();
+  const cookie = await adminCookie(env);
+  const evilOrigin = await call(env, "/api/settings", {
+    method: "PUT", headers: { Cookie: cookie, Origin: "https://evil.example" },
+    body: { businessName: "HACKED", invoicePrefix: "VCO", defaultCurrency: "NGN" },
+  });
+  assert.equal(evilOrigin.status, 403);
+  const noHeader = await call(env, "/api/settings", {
+    method: "PUT", headers: { Cookie: cookie, "x-vantor-desk": "" },
+    body: { businessName: "HACKED", invoicePrefix: "VCO", defaultCurrency: "NGN" },
+  });
+  assert.equal(noHeader.status, 403);
+  const legit = await call(env, "/api/settings", {
+    method: "PUT", headers: { Cookie: cookie },
+    body: { businessName: "VANTORCO", invoicePrefix: "VCO", defaultCurrency: "NGN" },
+  });
+  assert.equal(legit.status, 200);
+
+  const corsEvil = await call(env, "/api/outcomes/offers", { headers: { Origin: "https://evil.example" } });
+  assert.notEqual(corsEvil.headers.get("access-control-allow-origin"), "https://evil.example");
+  assert.notEqual(corsEvil.headers.get("access-control-allow-origin"), "*");
+  const corsGood = await call(env, "/api/outcomes/offers", { headers: { Origin: "https://example.test" } });
+  assert.equal(corsGood.headers.get("access-control-allow-origin"), "https://example.test");
+  assert.match(corsGood.headers.get("content-security-policy") || "", /frame-ancestors 'none'/);
+  assert.equal(corsGood.headers.get("x-frame-options"), "DENY");
+  assert.match(corsGood.headers.get("strict-transport-security") || "", /max-age=/);
+});
+
+test("adversarial: paying the first checkout session after resume still queues the order", async () => {
+  const { env, db } = makeEnv();
+  const originalFetch = globalThis.fetch;
+  let n = 0;
+  globalThis.fetch = async () => Response.json({ checkout_url: `https://pay.example.test/${++n}`, checkout_id: `chk_s${n}` });
+  try {
+    const created = await call(env, "/api/outcomes/checkout", {
+      method: "POST", headers: { "cf-ipcountry": "NG" },
+      body: { slug: "admissions", name: "Buyer One", email: "buyer@example.com", business: "Buyer School", consent: true,
+        details: "We hold a list of parent enquiries and follow up by hand today." },
+    });
+    assert.equal(created.json.ok, true);
+    const resumed = await call(env, "/api/outcomes/checkout/resume", {
+      method: "POST", body: { id: created.json.id, token: created.json.statusToken },
+    });
+    assert.equal(resumed.json.ok, true);
+    const sessions = db.prepare("SELECT payment_reference, provider_reference FROM outcome_checkout_sessions WHERE order_id = ? ORDER BY created_at, rowid").all(created.json.id);
+    assert.equal(sessions.length, 2);
+    const first = sessions[0];
+    const raw = JSON.stringify({ id: "evt_first_session", type: "collection.succeeded",
+      data: { checkout_id: first.provider_reference, reference: first.payment_reference, status: "SUCCEEDED", amount: "37500.00", currency: "NGN" } });
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = await hmacHex(`${timestamp}.${raw}`, "test-webhook-secret");
+    const hook = await call(env, "/api/webhooks/bachs", {
+      method: "POST", body: raw, headers: { "X-Bachs-Signature-V2": `t=${timestamp},v1=${signature}` },
+    });
+    assert.equal(hook.status, 200);
+    const order = db.prepare("SELECT status, payment_status FROM outcome_orders WHERE id = ?").get(created.json.id);
+    assert.equal(order.payment_status, "Successful");
+    assert.equal(order.status, "queued");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("adversarial: promo alias emails share one redemption; validate rate limited", async () => {
+  const { env, db } = makeEnv();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ checkout_url: "https://pay.example.test/p", checkout_id: "chk_alias" });
+  try {
+    const cookie = await adminCookie(env);
+    let r = await call(env, "/api/outcomes/promo", { method: "POST", headers: { Cookie: cookie },
+      body: { code: "ALIAS20", percentOffDeposit: 20, maxRedemptions: 10 } });
+    assert.equal(r.json.ok, true);
+    const checkout = (email) => call(env, "/api/outcomes/checkout", { method: "POST", headers: { "cf-ipcountry": "NG" },
+      body: { slug: "admissions", name: "Buyer One", email, business: "Buyer School", consent: true,
+        details: "We hold a list of parent enquiries and follow up by hand today.", promoCode: "ALIAS20" } });
+    r = await checkout("a.b+school@gmail.com");
+    assert.equal(r.json.ok, true);
+    r = await checkout("ab@googlemail.com");
+    assert.equal(r.status, 400, "gmail alias must not redeem twice");
+    const redemption = db.prepare("SELECT reserved_until AS expires_at, status FROM promo_redemptions WHERE code = 'ALIAS20'").get();
+    assert.equal(redemption.status, "reserved");
+    const holdMinutes = (Date.parse(redemption.expires_at) - Date.now()) / 60000;
+    assert.ok(holdMinutes <= 31, `reservation hold ${holdMinutes} minutes must be short`);
+    // Validate endpoint rate limit: 20 per 10 minutes per IP.
+    let limited = null;
+    for (let i = 0; i < 25; i += 1) {
+      const v = await call(env, "/api/outcomes/promo/validate", { method: "POST",
+        headers: { "cf-ipcountry": "NG", "cf-connecting-ip": "203.0.113.99" },
+        body: { slug: "admissions", promoCode: "NOPE99" } });
+      if (v.status === 429) { limited = v; break; }
+    }
+    assert.ok(limited, "promo validate must rate limit");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("adversarial: deleted catalog never resurrects; desk save keeps alternative", async () => {
+  const { env, db } = makeEnv();
+  const cookie = await adminCookie(env);
+  let r = await call(env, "/api/outcomes/offers", { headers: { "cf-ipcountry": "NG" } });
+  assert.equal(r.json.offers.length, 5);
+  db.prepare("UPDATE outcome_catalog SET active = 0").run();
+  r = await call(env, "/api/outcomes/offers", { headers: { "cf-ipcountry": "NG" } });
+  assert.equal(r.json.offers.length, 0, "archived catalog must stay empty, no hardcoded resurrection");
+  r = await call(env, "/api/outcomes/catalog", { method: "POST", headers: { Cookie: cookie },
+    body: { slug: "desk-save", name: "Desk Save Pilot", outcome: "Saved from desk.", pilotNgn: 10000, depositNgn: 5000,
+      pilotUsd: 7, alternative: "Hiring a contractor costs more.", bundle: true, active: true } });
+  assert.equal(r.status, 200, r.text);
+  const row = db.prepare("SELECT alternative, bundle, active FROM outcome_catalog WHERE slug = 'desk-save'").get();
+  assert.equal(row.alternative, "Hiring a contractor costs more.");
+  assert.equal(row.bundle, 1);
+  assert.equal(row.active, 1);
+  // Zero and float prices refused.
+  r = await call(env, "/api/outcomes/catalog", { method: "POST", headers: { Cookie: cookie },
+    body: { slug: "free-lunch", name: "Free", outcome: "Free.", pilotNgn: 10000, depositNgn: 0, pilotUsd: 0 } });
+  assert.equal(r.status, 400);
+});
+
+test("adversarial: logout revokes session; buyer decision must be exact; invoice tokens hash-only and rotate", async () => {
+  const { env, db } = makeEnv();
+  const cookie = await adminCookie(env);
+  const created = await call(env, "/api/invoices", { method: "POST", headers: { Cookie: cookie },
+    body: { client: "Client One", email: "client@example.com", currency: "NGN", title: "Pilot", status: "Issued",
+      items: [{ name: "Pilot", quantity: 1, unitPrice: 1000 }] } });
+  assert.equal(created.status, 200, created.text);
+  const list = await call(env, "/api/invoices", { headers: { Cookie: cookie } });
+  assert.ok(!list.text.includes("public_token"), "admin list carries no token material");
+  const row = db.prepare("SELECT id, public_token FROM invoices").get();
+  assert.equal(row.public_token, null);
+  const link1 = await call(env, `/api/invoices/${row.id}/public-link`, { method: "POST", headers: { Cookie: cookie }, body: {} });
+  const token1 = link1.json.token;
+  const pub1 = await call(env, `/api/public/invoices/${token1}`);
+  assert.equal(pub1.status, 200);
+  assert.equal(pub1.json.client_email, undefined);
+  const link2 = await call(env, `/api/invoices/${row.id}/public-link`, { method: "POST", headers: { Cookie: cookie }, body: {} });
+  const token2 = link2.json.token;
+  assert.notEqual(token1, token2);
+  const oldDead = await call(env, `/api/public/invoices/${token1}`);
+  assert.equal(oldDead.status, 404, "rotated link kills the previous one");
+
+  await seedOrder(db, { status: "awaiting_approval" });
+  const badDecision = await call(env, "/api/outcomes/approve", { method: "POST",
+    body: { id: "vo_abcdef0123456789", token: "buyer-token", decision: "approved" } });
+  assert.equal(badDecision.status, 400);
+  assert.equal(db.prepare("SELECT status FROM outcome_orders WHERE id = 'vo_abcdef0123456789'").get().status, "awaiting_approval");
+
+  const logout = await call(env, "/api/auth/logout", { method: "POST", headers: { Cookie: cookie }, body: {} });
+  assert.equal(logout.status, 200);
+  const reuse = await call(env, "/api/settings", { headers: { Cookie: cookie } });
+  assert.equal(reuse.status, 401, "logged-out cookie must be revoked server-side");
+});
+
+test("adversarial: MCP batch cap and approval bound to another agent", async () => {
+  const { env } = makeEnv();
+  const topToken = await issueCredential(env, "jacky-main", "top");
+  const batch = Array.from({ length: 21 }, (_, i) => ({ jsonrpc: "2.0", id: i, method: "tools/list", params: {} }));
+  const r = await call(env, "/mcp", { method: "POST", headers: { Authorization: `Bearer ${topToken}` }, body: batch });
+  assert.equal(r.status, 400);
+  const approval = await issueApproval(env, "invoice",
+    { client_name: "Client One", currency: "NGN", expected_total_minor: 100000, terms: "Pay deposit." }, "someone-else");
+  const made = toolResult(await mcp(env, "tools/call", { name: "create_invoice", arguments: {
+    agent_id: "jacky-main", client_name: "Client One", currency: "NGN", title: "Pilot",
+    items: [{ name: "Pilot", quantity: 1, unit_price_minor: 100000 }],
+    expected_total_minor: 100000, terms: "Pay deposit.",
+    agreement_evidence: "Buyer said yes proceed send invoice today.",
+    buyer_agreed_exact_amount_and_terms: true, approval_token: approval,
+    idempotency_key: "wrong-agent-approval-test",
+  } }));
+  assert.equal(made.ok, false);
+  assert.match(made.error, /different agent/);
 });
