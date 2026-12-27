@@ -112,8 +112,32 @@ function operatorAuth(request, env, controlRoomAdmin = false) {
   return timingSafeEqual(given, env.OPERATOR_KEY) ? true : false;
 }
 
+let agentRegistryReady;
+async function ensureAgentRegistry(env) {
+  if (!env.DB) return;
+  if (!agentRegistryReady) {
+    agentRegistryReady = env.DB.batch([
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS mcp_agents (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        version TEXT,
+        status TEXT NOT NULL DEFAULT 'connected',
+        current_action TEXT,
+        last_error TEXT,
+        user_agent TEXT,
+        last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS mcp_agents_last_seen_idx ON mcp_agents(last_seen_at DESC)')
+    ]).catch((error) => { agentRegistryReady = undefined; throw error; });
+  }
+  await agentRegistryReady;
+}
+
 async function recordMcpAgent(env, request, message) {
   if (!env.DB || !message) return;
+  await ensureAgentRegistry(env);
   const client = message.params && message.params.clientInfo;
   const name = String(client?.name || request.headers.get('x-agent-name') || 'MCP agent').slice(0, 120);
   const version = String(client?.version || request.headers.get('x-agent-version') || '').slice(0, 80);
@@ -444,6 +468,7 @@ export async function handleOutcomes(request, env, url, cors, controlRoomAdmin =
       if (auth === "unconfigured") return json({ ok: false, error: "Operator access is not configured yet." }, 503, cors);
       if (!auth) return json({ ok: false, error: "Unauthorized." }, 401, cors);
       if (!env.DB) return json({ ok: false, error: "Database binding is missing." }, 503, cors);
+      await ensureAgentRegistry(env);
       const rows = await env.DB.prepare("SELECT id, name, version, status, current_action AS currentAction, last_error AS lastError, last_seen_at AS lastSeenAt, first_seen_at AS firstSeenAt FROM mcp_agents ORDER BY last_seen_at DESC").all();
       return json({ ok: true, agents: rows.results || [] }, 200, cors);
     }
