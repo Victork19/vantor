@@ -102,20 +102,22 @@ function sessionLifetimeSeconds(env) {
 }
 async function verifyPassword(password, env) {
   try {
-    // Hash wins when both are configured; plaintext is legacy fallback only.
-    // Remove ADMIN_PASSWORD from the Worker secrets once the hash is set.
+    // Transitional: when both are configured, accept either. A stale hash
+    // beside the live plaintext locked the admin out on 27 Dec 2026 when
+    // hash-wins shipped. Remove ADMIN_PASSWORD once the hash is verified
+    // against the current password, then this accepts the hash only.
     const parts = configuredValue(env.ADMIN_PASSWORD_HASH).split('$')
-    if (!(parts.length === 4 && parts[0] === 'pbkdf2')) {
-      const configuredPassword = configuredValue(env.ADMIN_PASSWORD)
-      return configuredPassword ? equal(password, configuredPassword) : false
+    if (parts.length === 4 && parts[0] === 'pbkdf2') {
+      const [, iterations, salt, expected] = parts
+      const count = Number(iterations)
+      if (Number.isInteger(count) && count >= 10000 && salt && expected) {
+        const key = await crypto.subtle.importKey('raw', bytes(password), 'PBKDF2', false, ['deriveBits'])
+        const actual = b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64(salt), iterations: count, hash: 'SHA-256' }, key, 256))
+        if (equal(actual, expected)) return true
+      }
     }
-    if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
-    const [, iterations, salt, expected] = parts
-    const count = Number(iterations)
-    if (!Number.isInteger(count) || count < 10000 || !salt || !expected) return false
-    const key = await crypto.subtle.importKey('raw', bytes(password), 'PBKDF2', false, ['deriveBits'])
-    const actual = b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64(salt), iterations: count, hash: 'SHA-256' }, key, 256))
-    return equal(actual, expected)
+    const configuredPassword = configuredValue(env.ADMIN_PASSWORD)
+    return configuredPassword ? equal(password, configuredPassword) : false
   } catch { return false }
 }
 // Login throttle: 10 failures per IP+email in 15 minutes locks that pair
