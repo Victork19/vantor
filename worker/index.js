@@ -54,7 +54,7 @@ const hmacHex = async (value, secret) => Array.from(new Uint8Array(await crypto.
 const equal = (a, b) => { if (!a || !b || a.length !== b.length) return false; let result = 0; for (let i = 0; i < a.length; i += 1) result |= a.charCodeAt(i) ^ b.charCodeAt(i); return result === 0 }
 const id = () => crypto.randomUUID()
 const cookieName = 'vco_desk_session'
-const buildVersion = 'auth-login-fix-2026-12-27'
+const buildVersion = 'email-password-only-2026-12-27'
 const configuredValue = (value) => {
   const text = String(value ?? '').trim()
   return text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) ? text.slice(1, -1).trim() : text
@@ -86,14 +86,8 @@ async function sessionFor(request, env) {
   return data
 }
 async function adminOnly(request, env) { return (await sessionFor(request, env)) ? null : json({ error: 'Unauthorized' }, 401) }
-function passwordHashLooksValid(env) {
-  const parts = configuredValue(env.ADMIN_PASSWORD_HASH).split('$')
-  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
-  const iterations = Number(parts[1])
-  return Number.isInteger(iterations) && iterations >= 10000 && Boolean(parts[2]) && Boolean(parts[3])
-}
 function adminPasswordConfigured(env) {
-  return Boolean(configuredValue(env.ADMIN_PASSWORD)) || passwordHashLooksValid(env)
+  return Boolean(configuredValue(env.ADMIN_PASSWORD))
 }
 function sessionLifetimeSeconds(env) {
   const requestedDays = Number(configuredValue(env.SESSION_MAX_AGE_DAYS) || 7)
@@ -101,24 +95,8 @@ function sessionLifetimeSeconds(env) {
   return Math.round(days * 24 * 60 * 60)
 }
 async function verifyPassword(password, env) {
-  try {
-    // Transitional: when both are configured, accept either. A stale hash
-    // beside the live plaintext locked the admin out on 27 Dec 2026 when
-    // hash-wins shipped. Remove ADMIN_PASSWORD once the hash is verified
-    // against the current password, then this accepts the hash only.
-    const parts = configuredValue(env.ADMIN_PASSWORD_HASH).split('$')
-    if (parts.length === 4 && parts[0] === 'pbkdf2') {
-      const [, iterations, salt, expected] = parts
-      const count = Number(iterations)
-      if (Number.isInteger(count) && count >= 10000 && salt && expected) {
-        const key = await crypto.subtle.importKey('raw', bytes(password), 'PBKDF2', false, ['deriveBits'])
-        const actual = b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64(salt), iterations: count, hash: 'SHA-256' }, key, 256))
-        if (equal(actual, expected)) return true
-      }
-    }
-    const configuredPassword = configuredValue(env.ADMIN_PASSWORD)
-    return configuredPassword ? equal(password, configuredPassword) : false
-  } catch { return false }
+  const configuredPassword = configuredValue(env.ADMIN_PASSWORD)
+  return configuredPassword ? equal(password, configuredPassword) : false
 }
 // Login throttle: 10 failures per IP+email in 15 minutes locks that pair
 // for 15 minutes. State lives in login_throttle (migration 0008) keyed by

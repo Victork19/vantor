@@ -150,18 +150,11 @@ async function seedOrder(db, overrides = {}) {
 // Declared first on purpose: exercises the lazy-create/extend path with a
 // database that has only reached migration 0007, i.e. Worker deployed
 // before 0008 runs. Later tests use the full migration set.
-test("login accepts plaintext when a stale hash is also configured (27 Dec lockout)", async () => {
+test("login uses email and password only", async () => {
   const { env } = makeEnv();
-  // Hash of a different (stale) password beside the live plaintext.
-  const salt = Buffer.from("0123456789abcdef");
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("stale-old-password"), "PBKDF2", false, ["deriveBits"]);
-  const derived = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 10000, hash: "SHA-256" }, key, 256);
-  env.ADMIN_PASSWORD_HASH = `pbkdf2$10000$${salt.toString("base64url")}$${Buffer.from(derived).toString("base64url")}`;
   const ok = await call(env, "/api/auth/login", { method: "POST", body: { email: "admin@example.com", password: "correct-horse-battery" } });
   assert.equal(ok.status, 200);
-  const stale = await call(env, "/api/auth/login", { method: "POST", body: { email: "admin@example.com", password: "stale-old-password" } });
-  assert.equal(stale.status, 200);
-  const wrong = await call(env, "/api/auth/login", { method: "POST", body: { email: "admin@example.com", password: "neither-password" } });
+  const wrong = await call(env, "/api/auth/login", { method: "POST", body: { email: "admin@example.com", password: "wrong-password" } });
   assert.equal(wrong.status, 401);
 });
 
