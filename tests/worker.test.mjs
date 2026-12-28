@@ -127,7 +127,7 @@ async function seedOrder(db, overrides = {}) {
     id: "vo_abcdef0123456789", slug: "admissions", offer_name: "Admissions Push Pilot",
     name: "Buyer One", email: "buyer@example.com", business: "Buyer School",
     details: "We hold a list of parent enquiries and follow up by hand today.",
-    deposit_minor: 750000, checkout_currency: "NGN",
+    deposit_minor: 500000, checkout_currency: "NGN",
     status: "queued", payment_status: "Successful",
     payment_reference: "vo_payref1", provider_reference: "chk_1",
     token_hash: await sha256Hex("buyer-token"),
@@ -298,7 +298,7 @@ test("verified Bachs webhook marks deposit paid; wrong amount and bad signature 
     });
   };
 
-  const badSignature = await sendWebhook("evt_bad", "chk_1", "vo_payref1", "7500.00", "wrong-secret");
+  const badSignature = await sendWebhook("evt_bad", "chk_1", "vo_payref1", "5000.00", "wrong-secret");
   assert.equal(badSignature.status, 400);
 
   const wrongAmount = await sendWebhook("evt_wrong_amount", "chk_2", "vo_payref2", "100.00");
@@ -307,7 +307,7 @@ test("verified Bachs webhook marks deposit paid; wrong amount and bad signature 
   assert.equal(row.payment_status, "Pending");
   assert.equal(row.status, "awaiting_payment");
 
-  const paid = await sendWebhook("evt_paid", "chk_1", "vo_payref1", "7500.00");
+  const paid = await sendWebhook("evt_paid", "chk_1", "vo_payref1", "5000.00");
   assert.equal(paid.status, 200);
   row = db.prepare("SELECT status, payment_status, paid_at FROM outcome_orders WHERE id = 'vo_abcdef0123456789'").get();
   assert.equal(row.payment_status, "Successful");
@@ -315,7 +315,7 @@ test("verified Bachs webhook marks deposit paid; wrong amount and bad signature 
   assert.ok(row.paid_at);
 
   // Replay of the same provider event is accepted and changes nothing.
-  const replay = await sendWebhook("evt_paid", "chk_1", "vo_payref1", "7500.00");
+  const replay = await sendWebhook("evt_paid", "chk_1", "vo_payref1", "5000.00");
   assert.equal(replay.status, 200);
 });
 
@@ -734,8 +734,8 @@ async function promoGuardrails(env, db) {
   // Validate: 20 percent off the ₦37,500 admissions deposit = ₦7,500 off.
   r = await call(env, "/api/outcomes/promo/validate", { method: "POST", headers: ng, body: { slug: "admissions", promoCode: "test20" } });
   assert.equal(r.json.ok, true);
-  assert.equal(r.json.discountMinor, 150000);
-  assert.equal(r.json.depositDisplay, "₦6,000");
+  assert.equal(r.json.discountMinor, 100000);
+  assert.equal(r.json.depositDisplay, "₦4,000");
   // Unknown code and slug-scoped mismatch give the same generic answer.
   const bad = await call(env, "/api/outcomes/promo/validate", { method: "POST", headers: ng, body: { slug: "admissions", promoCode: "NOPE99" } });
   assert.equal(bad.status, 400);
@@ -746,10 +746,10 @@ async function promoGuardrails(env, db) {
     details: "We hold about 80 parent enquiries and follow up by hand today.", promoCode: "TEST20" } });
   r = await checkout("buyer@example.com");
   assert.equal(r.json.ok, true);
-  assert.equal(r.json.promoDiscountMinor, 150000);
+  assert.equal(r.json.promoDiscountMinor, 100000);
   const order = db.prepare("SELECT deposit_minor, deposit_before_promo_minor, promo_code FROM outcome_orders WHERE id = ?").get(r.json.id);
-  assert.equal(order.deposit_minor, 600000);
-  assert.equal(order.deposit_before_promo_minor, 750000);
+  assert.equal(order.deposit_minor, 400000);
+  assert.equal(order.deposit_before_promo_minor, 500000);
   assert.equal(order.promo_code, "TEST20");
   // Cap reached: a second buyer cannot redeem the same code.
   r = await checkout("other@example.com");
@@ -766,7 +766,7 @@ test("mcp catalog gate: no evidence refuses, snapshot mismatch refuses, create u
   // Seeded catalog lists with the provider-cost comparison.
   let r = await tool("catalog_list", {});
   assert.equal(r.ok, true);
-  assert.equal(r.count, 7);
+  assert.equal(r.count, 17);
   assert.match(r.offers.find((o) => o.slug === "fee-collection").alternative, /10 to 25 percent/);
   // Self-asserted approval is dead: no signed token, nothing created.
   r = await tool("catalog_create", { slug: "test-outcome", offer, approval_evidence: evidence });
@@ -922,7 +922,7 @@ test("adversarial: paying the first checkout session after resume still queues t
     assert.equal(sessions.length, 2);
     const first = sessions[0];
     const raw = JSON.stringify({ id: "evt_first_session", type: "collection.succeeded",
-      data: { checkout_id: first.provider_reference, reference: first.payment_reference, status: "SUCCEEDED", amount: "7500.00", currency: "NGN" } });
+      data: { checkout_id: first.provider_reference, reference: first.payment_reference, status: "SUCCEEDED", amount: "5000.00", currency: "NGN" } });
     const timestamp = Math.floor(Date.now() / 1000);
     const signature = await hmacHex(`${timestamp}.${raw}`, "test-webhook-secret");
     const hook = await call(env, "/api/webhooks/bachs", {
@@ -971,7 +971,7 @@ test("adversarial: deleted catalog never resurrects; desk save keeps alternative
   const { env, db } = makeEnv();
   const cookie = await adminCookie(env);
   let r = await call(env, "/api/outcomes/offers", { headers: { "cf-ipcountry": "NG" } });
-  assert.equal(r.json.offers.length, 7);
+  assert.equal(r.json.offers.length, 17);
   db.prepare("UPDATE outcome_catalog SET active = 0").run();
   r = await call(env, "/api/outcomes/offers", { headers: { "cf-ipcountry": "NG" } });
   assert.equal(r.json.offers.length, 0, "archived catalog must stay empty, no hardcoded resurrection");
